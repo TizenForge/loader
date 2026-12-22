@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <UseAppHost>false</UseAppHost>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <StartupObject>LoaderTest</StartupObject>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Loader.cs" />
+    <Compile Include="../Program.cs" />
+  </ItemGroup>
+</Project>

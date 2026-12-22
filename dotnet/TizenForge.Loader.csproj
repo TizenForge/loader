@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>TizenForge.Loader</AssemblyName>
+    <RootNamespace>TizenForge</RootNamespace>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <RestoreSources>$(NetStandardPackages)</RestoreSources>
+    <OutputType>Exe</OutputType>
+    <UseAppHost>false</UseAppHost>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <Deterministic>true</Deterministic>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Loader.cs" />
+    <Compile Include="Program.cs" />
+  </ItemGroup>
+</Project>

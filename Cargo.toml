@@ -1,0 +1,34 @@
+[workspace]
+members = [
+  "crates/tizenforge-root",
+  "crates/tizenforge-root-agent",
+  "crates/tizenforge-root-archive",
+  "crates/tizenforge-root-core",
+  "crates/tizenforge-root-session",
+  "crates/tizenforge-sdb",
+]
+exclude = ["crates/tizenforge-loader"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "GPL-3.0-only"
+repository = "https://github.com/TizenForge/loader"
+
+[workspace.dependencies]
+tizenforge-root-core = { version = "0.1.0", path = "crates/tizenforge-root-core" }
+tizenforge-sdb = { version = "0.1.0", path = "crates/tizenforge-sdb" }
+libloading = { version = "0.8", default-features = false }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(docsrs)"] }
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+
+[profile.release]
+panic = "abort"

@@ -1,0 +1,53 @@
+# How the loader works
+
+The loader follows the rules of `ld.so`. The sections [Libraries](#libraries), [dlclose](#dlclose) and [Programs](#programs) have only the differences and the problems that are hard to find. [How an app starts](#how-an-app-starts) describes the steps from the package to your code.
+
+## How an app starts
+
+The package contains `bin/TizenForge.Loader.dll`. This is the same host for every app. The manifest sets `exec="TizenForge.Loader.dll"` and gives the library name in the app metadata:
+
+```xml
+<metadata key="tizenforge.loader.library" value="libhello.so"/>
+```
+
+Tizen starts the host with the app ID in `AUL_APPID`. The host reads the manifest, then calls `TizenForge.Loader.Run` with that library name. `Loader.Run` maps `libtfloader.so` from its file and starts it. For a context other than `owner`, the host starts `libtfroot.so` first. The loader then loads `libhello.so` from the package and calls its function `tizenforge_app_main`.
+
+The host also starts a library from a root shell with `--library` or `--appid`, and with `--base-dir`, `--data-dir`, `--context` and arguments after `--`.
+
+## More apps in one package
+
+A package can contain more apps through `extraApps`. The manifest lists them before the main app. The Samsung app manager on the S90C redirected a launch of the first app in the manifest to another app of the package. With the main app last, each app ID starts its own app.
+
+## Privilege context
+
+A package can request a privilege context with `context` in `lib.nativeApp`: `owner` (the default), `sdk`, `root` or an exact identity. For another context, the host starts a root session and starts the app again with that identity. The value is not a security boundary, because every app of loader can use this route. [The root session](root/session.md) describes the steps, and [privilege levels](root/privilege-levels.md) gives the measured identities.
+
+## More native libraries and programs
+
+Your Rust code can load more native libraries, for example a C library or a game engine, with `dlopen`. Build them for the 32-bit ARM processor of the TV and add them to the package with `extraFiles`. Your code can also start the programs in the package with `posix_spawn` or `exec`. The sections below give the rules that differ from `ld.so`.
+
+## Libraries
+
+- The app has priority: a library in `res/app` replaces the copy of the TV with the same name.
+- Do not bring a part of glibc. A process can have only one.
+- Bring `libgcc_s.so.1` and `libstdc++.so.6` if the app uses C++ exceptions. The TV copies cannot unwind the libraries of the app, and an exception ends the process.
+- List each library that you use in `DT_NEEDED`. The loader does not search other TV libraries, unless glibc has them in its global scope.
+- Do not change a library file in place while the app runs. The loader maps the code and the constants from the file.
+- The loader maps the code of a library from its file, so the page cache shares the clean code pages between the apps that map the same file. A relocation of the code copies only the page that it changes.
+- The loader refuses a file in which a segment ends after the end of the file.
+- A library for a newer glibc loads if the TV has all its functions. The loader ignores a missing `GLIBC_` version, and `ld.so` does not.
+- Build C and C++ libraries with `tv-cc` and `tv-c++` of `lib.toolchain`. `tv-glibc-check` of `lib.glibcCheck` fails when a library needs a glibc function that the TV does not have.
+
+## dlclose
+
+`dlclose` does not run destructors and does not free the memory. If a library stops threads or closes files in a destructor, call its own cleanup function before `dlclose`. The next `dlopen` starts the library again with new global variables.
+
+## Programs
+
+The TV also refuses to run an unsigned program. The loader therefore runs the programs of the app inside the current process, or inside a fork for `posix_spawn`. This has limits:
+
+- `system`, `popen` and a shell cannot run a program of the app.
+- A program with its own thread-local variables fails with `ENOEXEC`. This includes each Rust program with `std`. A library with an entry point and without a program interpreter does not have this limit.
+- `posix_spawn` returns before the constructors of the program run, so its result does not show an error in them.
+
+After `tizenforge_set_load_all(1)`, the loader runs every ELF program in-process. Then `execvp` and `posix_spawnp` also search `PATH`, and the loader starts the interpreter of a `#!` script. It gives a `sh` or `bash` script to bash as `bash -c '. "$0"' script`, because bash refuses to run an unsigned script file.

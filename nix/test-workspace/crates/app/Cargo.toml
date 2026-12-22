@@ -1,0 +1,13 @@
+[package]
+name = "sample-service"
+version.workspace = true
+edition.workspace = true
+license = "GPL-3.0-only"
+
+[lib]
+name = "sample_entry"
+path = "src/entry.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+helper = { path = "../helper" }

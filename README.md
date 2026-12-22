@@ -1,0 +1,116 @@
+<img src="icon.svg" alt="" width="96" height="96">
+
+# TizenForge Loader
+
+> Most of the code and the documentation in this repository were written with AI tools.
+
+Write native apps for Samsung Tizen TVs in Rust, with the full standard library. You do not need the Tizen SDK or a Samsung partner account.
+
+Samsung TVs refuse native code that Samsung did not sign. They do run .NET apps. `loader` puts your Rust library into a .NET app package, and loads the library into memory when the app starts. The TV then runs your code as a normal app.
+
+## What you get
+
+- `TizenForge.Loader.dll`, the .NET host that Tizen starts. It reads the library name from the manifest metadata and starts the library.
+- `libtfloader.so`, a loader that loads ELF libraries as `ld.so` does. It maps the code of a library from its file.
+- A Rust, C and C++ toolchain for the 32-bit ARM processor of the TV and glibc 2.24, which Tizen 4 and newer have.
+- `lib.nativeApp`, a Nix function that makes an installable `.tpk` package from a Rust crate.
+
+## Getting started
+
+You need a Linux PC (`x86_64` or `aarch64`) with [Nix](https://nixos.org/download/) and flakes, and a TV with Tizen 4.0 or newer. Tizen 7 is the tested version. The project tested the build on `x86_64-linux`.
+
+Make a Rust library crate. `Cargo.toml`:
+
+```toml
+[package]
+name = "hello"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[profile.release]
+panic = "abort"
+```
+
+`src/lib.rs`:
+
+```rust
+use std::ffi::{c_int, c_void};
+
+#[no_mangle]
+pub extern "C" fn tizenforge_app_main(_host: *const c_void) -> c_int {
+    eprintln!("Hello from Rust");
+    0
+}
+```
+
+`flake.nix`:
+
+```nix
+{
+  inputs.loader.url = "git+https://github.com/TizenForge/loader.git";
+
+  outputs =
+    { loader, ... }:
+    let
+      system = "x86_64-linux";
+      app = loader.libs.${system}.nativeApp {
+        crate = ./.;
+        id = "hello";
+        name = "Hello";
+        prefix = "org.example";
+      };
+    in
+    {
+      packages.${system}.default = app;
+      checks.${system} = app.checks;
+      devShells.${system}.default = loader.devShells.${system}.default;
+    };
+}
+```
+
+Change `system` to `aarch64-linux` on an `aarch64` host.
+
+Build the package:
+
+```sh
+nix shell nixpkgs#cargo -c cargo generate-lockfile
+printf 'target/\nresult\n' > .gitignore
+git init && git add -A
+nix build
+```
+
+This makes `result/org.example.hello.tpk`, a release build. `nix build .#default.debug` makes a debug build, and `nix flake check` runs the checks of the app. [Build commands](docs/packaging.md#build-commands) describes these commands, the checks and the development shell of `nix develop`.
+
+The package is not signed, and the TV installs only signed packages. `nix run .#default.sign` signs it into the current folder, as [Certificates](docs/signing.md#certificates) describes. [tizenforge](https://github.com/TizenForge/tizenforge) or `tizen install` of Tizen Studio installs it on a TV in Developer Mode. The app writes its text to `host.log` in its data folder and ends.
+
+[Options of nativeApp](docs/packaging.md#options-of-nativeapp) lists all options of `lib.nativeApp`, for example the icon and the privileges. For an app with a window, start from a template in the [TizenForge platform](https://github.com/TizenForge/platform). The README of the template tells how to sign, install and publish the app.
+
+## How it works
+
+The package contains the .NET host `TizenForge.Loader.dll`, which is the same for every app. Tizen starts the host, and the host starts `libtfloader.so`. The loader then loads your library from the package and calls `tizenforge_app_main`. A package can also contain more apps, request a privilege context, and load more native libraries. [How the loader works](docs/loader.md) describes the steps and the rules that differ from `ld.so`.
+
+## More
+
+- [TizenForge platform](https://github.com/TizenForge/platform): the Rust crates `tizenforge-app` and others for real apps, with a window, OpenGL ES, the remote keys, audio, video and app templates.
+- [How the loader works](docs/loader.md): the start of an app, more apps in a package, the privilege context, libraries, `dlclose` and programs.
+- [Packaging](docs/packaging.md): the build commands, the flake outputs, a package from a Cargo workspace and the options of `nativeApp`.
+- [Package signing](docs/signing.md): certificates.
+- [What UEP allows](docs/uep.md): executable checks and scripts.
+- [Crash diagnosis](docs/crashes.md): finding the function of a crash.
+- [TV session notes](docs/root): the root session, the archive route, the agent protocol and the privilege levels.
+- [SDB notes](docs/sdb): the wire protocol, appinstall, the Host PC IP, concurrency and the loopback override.
+
+## License
+
+Copyright (C) 2026 TizenForge contributors.
+
+This program is released under the [GNU General Public License v3.0](LICENSE) (GPL-3.0-only).
+
+TizenForge is an independent project. Samsung, Google and The Linux Foundation do not make, approve or support it. Samsung is a trademark of Samsung Electronics Co., Ltd. Tizen is a trademark of The Linux Foundation. Android and Google Play are trademarks of Google LLC. Other names are trademarks of their owners.
+
+Some crates translate or adapt upstream projects: `samsung-tv-root` (Unlicense), `vetro` (MIT), `samsung-tizen-root` (MIT) and `samsung-tv-tools` (MIT). The README of each crate names its source and its upstream license file.
+
+`nix/sign/tizen_sign.py` comes from samsung-tv-tools by invaliddayta, under the MIT license in `nix/sign/LICENSE-tizen-sign`. The certificates in `nix/sign/certificates` are public development certificates: the sample author certificate of vitalets/docker-tizen-webos-sdk and the Tizen Public Distributor Signer of Tizen Studio.

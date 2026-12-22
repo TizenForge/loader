@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 64 64">
+  <title>TizenForge · loader</title>
+  <rect rx="12" width="64" height="64" fill="#16181C"/>
+  <g fill="#FF591A">
+    <path d="M23 13A22 22 0 1 0 41 13V24.5A13 13 0 1 1 23 24.5Z"/>
+    <path d="M27 11Q27 8 30 8H34Q37 8 37 11V33Q37 36 34 36H30Q27 36 27 33Z"/>
+  </g>
+</svg>

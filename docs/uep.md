@@ -1,0 +1,23 @@
+# What UEP allows
+
+## Executable files
+
+UEP is the check of the TV for executable files. It decides which libraries glibc can load:
+
+| Library | Result |
+| --- | --- |
+| signed or unsigned, on the read-only system partition (`/usr`, `/etc`) | works, no check |
+| with a valid Samsung signature, in `/opt` or `/tmp` | works |
+| unsigned file in `/opt`, mapped private (`MAP_PRIVATE`), read then execute | works |
+| unsigned file written fresh in `/tmp`, mapped private (`MAP_PRIVATE`), read then execute | works |
+| in a read-only image that an app mounts in `/opt` or `/tmp` | refused |
+
+The signature is a trailer after the ELF data, and only Samsung can make it. The certificates of a package do not replace it. UEP accepts a private file-backed executable mapping of an unsigned `/opt` library on this firmware. The libraries `libj2v8.so` and `libconscrypt_jni.so`, both unsigned and in `/opt`, run as file-backed `r-xp` mappings in SmartTube, and a probe `mmap` with `PROT_EXEC` of an installed `/opt` `.so` succeeds in an unprivileged app process. The loader therefore maps the code of a `/opt` library from the file, and the page cache shares the clean code pages between the processes that map the same file.
+
+A fresh unsigned file outside `/opt` behaves the same way. A probe on 2026-12-21 wrote a small code file, mapped it `MAP_PRIVATE` read-only, added `PROT_EXEC` with `mprotect`, and called the code. The call succeeded in `/tmp`, `/run`, `/var` and the app data folder on `/opt`. The result holds in the owner app process (uid 5001) and in the root context (uid 0). The location of the file does not change the result, so the loader uses the file-backed mapping from any path.
+
+A read-only image does not avoid the check. A package manager mount installation (`pkgcmd -w`) failed on the S90C with `Image error [-24]` and installed nothing. An image that an app mounts is refused like any other `/opt` file. Only a Samsung system image that is already on the read-only partition works, because the partition is the exception in the first row.
+
+UEP checks every executable mapping, not only the load of a file. A process maps a `memfd` private and executable (`MAP_PRIVATE` with `PROT_EXEC`, or a later `mprotect`), and the code runs. A process cannot map any `memfd` shared and executable (`MAP_SHARED` with `PROT_EXEC`); the call fails with `EPERM`. Two processes therefore cannot share physical code pages through a `memfd`. They share them through a private mapping of the same file.
+
+UEP also checks scripts. bash refuses an unsigned script file in `/opt` or `/tmp` with "[uep][bash] the file is NOT signed". A command string is not a file, so `sh -c '<commands>'` and `tizenforge exec "<commands>"` run. A loop that must run in the background is one `sh -c` string with `nohup`.
