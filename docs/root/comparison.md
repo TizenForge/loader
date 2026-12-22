@@ -13,14 +13,14 @@ Archive layout, `passwd` view, `public.pem` bind mount, tarlauncher invocation a
 | Archive chain | C# payloads, same mount namespace and tarlauncher | C# payloads, same chain | Rust payloads in the .NET host, same mount namespace and tarlauncher |
 | Agent listener | Node `RootAgentServer` in TV service | Python `RootAgentServer` on host | Rust `RootConnection` in TV app process |
 | Agent protocol | `SAMSUNG-TV-ROOT/1` | `SAMSUNG-TV-ROOT/1` with READFILE/WRITEFILE | `SAMSUNG-TV-ROOT/1` with READFILE/WRITEFILE |
-| Extra route | Tizen 10 `vddebugmenu`; 0.7.7 preview `physmap` kernel route | model-specific routes for QN90B and QN90F, and the archive route | archive route and Tizen 10 `vddebugmenu`, with fallback on 6-9; no `physmap` backend |
+| Extra route | Tizen 10 `vddebugmenu`; 0.7.7 `physmap` firmware route | model-specific routes for QN90B and QN90F, and the archive route | archive route and Tizen 10 `vddebugmenu`, with fallback on 6-9; 0.7.7 `physmap` direct credential patch on allowlisted firmware, without boot hook |
 | Concurrency control | single upstream tunnel; no file lock on TV host | external `sdb` process | `SdbLock` in `tizenforge-sdb` shared across TV apps and host tools; streams multiplexed per connection |
 
 Additional differences:
 
 - `tizenforge-root` launches the agent in the background so appinstall returns. `samsung-tv-root` waits for the agent in the foreground.
 - The Tizen 10 `vddebugmenu` backend is ported from Vetro, with its own `/tmp/tf-<id>` symlink, an ephemeral agent port and one-shot retry after a failed paced fallback, except after a task-name refusal. Its method follows `geckods/samsung-tizen-root` (MIT), and Vetro credits MaomaoADHD for the implementation.
-- TizenForge does not implement the Vetro 0.7.7 preview `physmap` backend. Its root path does not modify `/opt/etc/parseinfo.sh` or install a persistent boot daemon. [physmap.md](physmap.md) records the decoded method and a backend design.
+- TizenForge ports the one-shot direct credential patch of the Vetro 0.7.7 `physmap` backend in `tizenforge-root-physmap`. It does not modify `/opt/etc/parseinfo.sh`, install a persistent boot daemon, disarm UEP or include `vetro-cve.elf`. The coordinator runs the patch locally before the normal session path, and falls back to the session when the patch fails. [physmap.md](physmap.md) records the method and the port.
 - `tizenforge-sdb` is address-agnostic through `connect_to`. TV apps use the separate vconf loopback override in the `tizenforge-root` loopback module.
 
 SDB transport and service differences are in [the SDB notes](../sdb/protocol.md).

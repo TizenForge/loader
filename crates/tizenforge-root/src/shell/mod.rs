@@ -1,7 +1,8 @@
 //! A root shell for native apps on Samsung Tizen TVs, and the root-agent protocol client.
 //!
 //! [`RootShell`] starts an authenticated root agent on the TV through the SDK appinstall archive path (Tizen 4-9)
-//! or the debug menu path (Tizen 10) and keeps a direct loopback connection to it.
+//! or the debug menu path (Tizen 10) and keeps a direct loopback connection to it. The coordinator also selects the
+//! physical-memory path for firmware in the Vetro physmap allowlist.
 //!
 //! The agent protocol matches the Samsung TV root agent of `vetro`: the server greets the agent with a nonce, every
 //! frame carries an HMAC-SHA256 authenticator, and only an agent that proves a full root identity is accepted. The
@@ -22,4 +23,5 @@ mod vddebug;
 
 pub use error::*;
 pub use host::DotnetHost;
+pub(crate) use platform::{RootBackend, selected_backend};
 pub use root::{RootShell, cleanup_session, start_session_with_key_file};

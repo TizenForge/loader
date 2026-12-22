@@ -405,6 +405,7 @@ dependencies = [
  "libloading",
  "rand_core",
  "tizenforge-root-core",
+ "tizenforge-root-physmap",
  "tizenforge-sdb",
 ]
 
@@ -435,6 +436,13 @@ dependencies = [
  "rand_core",
  "rsa",
  "sha2",
+]
+
+[[package]]
+name = "tizenforge-root-physmap"
+version = "0.1.0"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

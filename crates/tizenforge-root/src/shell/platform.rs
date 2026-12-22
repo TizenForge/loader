@@ -2,17 +2,68 @@ use std::fs;
 
 const TIZEN_RELEASE: &str = "/etc/tizen-release";
 
-/// The bootstrap backend for the TV's Tizen generation.
+/// The bootstrap backend for the TV's firmware or Tizen generation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RootBackend {
     Archive,
     VddebugMenu,
+    Physmap,
 }
 
 /// Reads the platform version from `/etc/tizen-release`.
 pub(crate) fn release_platform_version() -> Option<String> {
     let text = fs::read_to_string(TIZEN_RELEASE).ok()?;
     parse_release_platform_version(&text)
+}
+
+/// Reads the firmware version from `/etc/prd_info.ini` or `/etc/version.info`.
+pub(crate) fn firmware_version() -> Option<String> {
+    tizenforge_root_physmap::firmware_version()
+}
+
+/// Chooses the physmap backend when the firmware version is in the allowlist.
+pub(crate) fn backend_for_firmware(value: Option<&str>) -> Option<RootBackend> {
+    let value = value?;
+    if value.is_empty() {
+        return None;
+    }
+    if tizenforge_root_physmap::firmware_supported(value) { Some(RootBackend::Physmap) } else { None }
+}
+
+/// Chooses the root backend from the environment override, the firmware version and the platform version.
+///
+/// The firmware allowlist takes priority over the platform version, as in Vetro 0.7.7. The archive route stays
+/// the default for unknown firmware.
+pub(crate) fn select_backend(platform_version: Option<&str>, firmware: Option<&str>, override_value: Option<&str>) -> RootBackend {
+    match override_value {
+        Some("physmap") => return RootBackend::Physmap,
+        Some("vddebugmenu") => return RootBackend::VddebugMenu,
+        Some("archive" | "sdb-archive") => return RootBackend::Archive,
+        _ => {}
+    }
+    if let Some(backend) = backend_for_firmware(firmware) {
+        return backend;
+    }
+    backend_for_platform_version(platform_version)
+}
+
+/// Selects the root backend for this TV.
+pub(crate) fn selected_backend() -> RootBackend {
+    let override_value = std::env::var("TIZENFORGE_ROOT_BACKEND").ok();
+    let platform_version = release_platform_version();
+    let firmware = firmware_version();
+    select_backend(platform_version.as_deref(), firmware.as_deref(), override_value.as_deref())
+}
+
+/// Chooses the SDB bootstrap backend from the environment override and the platform version.
+///
+/// The physmap backend does not use an SDB bootstrap, so a `physmap` override keeps the platform selection here.
+pub(crate) fn bootstrap_backend_for(platform_version: Option<&str>, override_value: Option<&str>) -> RootBackend {
+    match override_value {
+        Some("vddebugmenu") => RootBackend::VddebugMenu,
+        Some("archive" | "sdb-archive") => RootBackend::Archive,
+        _ => backend_for_platform_version(platform_version),
+    }
 }
 
 /// Parses `VERSION = 10.0.0` or `Tizen10/TV ...` from a release file.
@@ -101,5 +152,55 @@ mod tests {
         assert!(!allows_vddebug_fallback(Some("10.0")));
         assert!(!allows_vddebug_fallback(Some("5.5")));
         assert!(!allows_vddebug_fallback(None));
+    }
+
+    #[test]
+    fn allowed_firmware_selects_physmap_before_the_platform_version() {
+        for firmware in [
+            "T-KSU2EBUABC-1722.0",
+            "T-PTMUABC-1722.1",
+            "T-X22UDDEUC-1722.0",
+            "T-NKLSAKUC-1722.1",
+            "T-PTMLWWC-1740.0",
+            "T-PTMWWC-1740.1",
+            "T-NKLDABC-1740.0",
+            "T-NKLSAKUC-0090",
+        ] {
+            assert_eq!(backend_for_firmware(Some(firmware)), Some(RootBackend::Physmap), "{firmware}");
+            assert_eq!(select_backend(Some("10.0.0"), Some(firmware), None), RootBackend::Physmap, "{firmware}");
+            assert_eq!(select_backend(Some("7.0.0"), Some(firmware), None), RootBackend::Physmap, "{firmware}");
+        }
+        assert_eq!(backend_for_firmware(Some("T-PTMDEUC-REL-202408210126")), None);
+        assert_eq!(backend_for_firmware(Some("")), None);
+        assert_eq!(backend_for_firmware(None), None);
+    }
+
+    #[test]
+    fn other_firmware_keeps_the_platform_selection() {
+        assert_eq!(select_backend(Some("10.0.0"), Some("T-PTMCDEUC-2024"), None), RootBackend::VddebugMenu);
+        assert_eq!(select_backend(Some("7.0.0"), Some("T-PTMCDEUC-2024"), None), RootBackend::Archive);
+        assert_eq!(select_backend(None, None, None), RootBackend::Archive);
+    }
+
+    #[test]
+    fn bootstrap_override_reaches_the_sdb_path() {
+        assert_eq!(bootstrap_backend_for(Some("7.0.0"), Some("vddebugmenu")), RootBackend::VddebugMenu);
+        assert_eq!(bootstrap_backend_for(Some("10.0.0"), Some("archive")), RootBackend::Archive);
+        assert_eq!(bootstrap_backend_for(Some("10.0.0"), Some("sdb-archive")), RootBackend::Archive);
+        assert_eq!(bootstrap_backend_for(Some("7.0.0"), Some("physmap")), RootBackend::Archive);
+        assert_eq!(bootstrap_backend_for(Some("10.0.0"), Some("physmap")), RootBackend::VddebugMenu);
+        assert_eq!(bootstrap_backend_for(Some("10.0.0"), Some("other")), RootBackend::VddebugMenu);
+        assert_eq!(bootstrap_backend_for(Some("7.0.0"), None), RootBackend::Archive);
+    }
+
+    #[test]
+    fn environment_override_wins_over_firmware() {
+        let firmware = Some("T-KSU2EBUABC-1722.0");
+        assert_eq!(select_backend(Some("7.0.0"), firmware, Some("physmap")), RootBackend::Physmap);
+        assert_eq!(select_backend(Some("7.0.0"), firmware, Some("vddebugmenu")), RootBackend::VddebugMenu);
+        assert_eq!(select_backend(Some("7.0.0"), firmware, Some("archive")), RootBackend::Archive);
+        assert_eq!(select_backend(Some("7.0.0"), firmware, Some("sdb-archive")), RootBackend::Archive);
+        assert_eq!(select_backend(Some("7.0.0"), firmware, Some("other")), RootBackend::Physmap);
+        assert_eq!(select_backend(Some("10.0.0"), None, Some("physmap")), RootBackend::Physmap);
     }
 }

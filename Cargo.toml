@@ -4,6 +4,7 @@ members = [
   "crates/tizenforge-root-agent",
   "crates/tizenforge-root-archive",
   "crates/tizenforge-root-core",
+  "crates/tizenforge-root-physmap",
   "crates/tizenforge-root-session",
   "crates/tizenforge-sdb",
 ]
@@ -19,6 +20,7 @@ repository = "https://github.com/TizenForge/loader"
 
 [workspace.dependencies]
 tizenforge-root-core = { version = "0.1.0", path = "crates/tizenforge-root-core" }
+tizenforge-root-physmap = { version = "0.1.0", path = "crates/tizenforge-root-physmap" }
 tizenforge-sdb = { version = "0.1.0", path = "crates/tizenforge-sdb" }
 libloading = { version = "0.8", default-features = false }
 

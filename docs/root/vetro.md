@@ -2,7 +2,7 @@
 
 Vetro is a TV-side app (with a web service on the TV) that can start a TV session, manage apps/settings and expose an SDB tunnel. Its TV-side Node service keeps ES5 compatibility for older Tizen Node runtimes. This note summarizes the relevant protocol pieces, based on Vetro's `rooting/` sources and docs. Vetro credits the Tizen 6–9 route to Chris Ritsen's `samsung-tv-root`; the C# payloads and `SAMSUNG-TV-ROOT/1` protocol are shared with `samsung-tv-root`. Vetro credits the Tizen 10 `vddebugmenu` route to MaomaoADHD; the method follows `geckods/samsung-tizen-root` (MIT). See [comparison.md](comparison.md) for the TizenForge relation.
 
-The Vetro 0.7.7 preview adds a separate `physmap` kernel route for firmware where the released backends fail. [physmap.md](physmap.md) records the decoded method and a design plan for TizenForge.
+Vetro 0.7.7 adds a separate `physmap` kernel route for firmware where the other backends fail. [physmap.md](physmap.md) records the method and the TizenForge port.
 
 ## Installation and TV-local SDB
 
@@ -16,9 +16,9 @@ Vetro selects a backend and payload bundle:
 |---|---|---|---|
 | `sdb-archive` | default, Tizen 4–9 | `SamsungTvArchiveRoot.dll` via the SDK appinstall package-name route | runtime detected by preflight: .NET 3.1 or 6+ |
 | `vddebugmenu` | Tizen 10 (and fallback from archive on some 6–9 firmwares) | TV debug menu command through `shell:0 hyperuart_vddebugmenu` | net6 (`rollForward: Major`), chosen from platform major (≥9 → 6.0) |
-| `physmap` (0.7.7 preview) | Tizen 6.5 firmware 1722.x and 1740.x | `VetroPhysmapPersist` TPK: physical-memory mapping, `modprobe_path` and a boot hook | `SAMSUNG-TV-ROOT/1` bash daemon started by the boot hook |
+| `physmap` | allowlisted firmware 1722.x, 1740.x and 0090 | `VetroPhysmapPersist` 2.12.32 TPK: physical-memory direct credential patch and a boot hook | `SAMSUNG-TV-ROOT/1` bash daemon started by the boot hook |
 
-The `physmap` row is a preview path from the Vetro Discord test channel. The GitHub release remains v0.7.6 at commit `7879bd2`.
+The `physmap` backend is in the v0.7.7 release. The firmware check runs before the platform version check, and the `VETRO_ROOT_BACKEND` environment variable overrides it.
 
 ### Archive backend details
 
@@ -58,18 +58,20 @@ Documented in `rooting/TIZEN10-ROOT.md` and `rooting/service/vddebugmenu.js`:
 - The menu runs the launched command with uid 0 (`x;<cmd>;#` after the logger-mgr bypass). On this backend Vetro skips the archive preflight by design and dials `127.0.0.1:26101` directly (not its LAN tunnel port).
 - This explains the `vddebugmenu` shell command listed in the sdbd plugin whitelist.
 
-### Physmap backend (0.7.7 preview)
+### Physmap backend
 
-The `physmap` backend is in the unsigned 0.7.7 preview builds, not in the GitHub release v0.7.6. It targets firmware where the archive route and the debug menu fail, mainly Tizen 6.5 firmware 1722.x and monitors on 1740.x.
+The `physmap` backend is in the v0.7.7 release. It targets firmware where the archive route and the debug menu fail, mainly Tizen 6.5 firmware 1722.x and monitors on 1740.x.
 
-The preview uses a separate TPK named `VetroPhysmapPersist` and reports `rooting.backend = "physmap"`. The decoded 2.9.46 package shows these steps:
+The release uses a separate TPK named `VetroPhysmapPersist` 2.12.32 and reports `rooting.backend = "physmap"`. These steps are from the 2.12.32 package:
 
-- The payload maps physical memory through `/dev/sdp_hwmem` and ALSA nodes, finds the kernel and `init_task`, and uses `modprobe_path` for escalation. The bundled `vetro-cve.elf` uses FUSE, SysV message queues and `/proc/sys/kernel/modprobe`.
+- The payload maps physical memory through video, ALSA or `/dev/sdp_mem` nodes. It finds the kernel image and `init_task`, then writes uid and gid 0 and the `init_cred` capability set into the credential object of the current process. It checks the readback and the `getuid` functions.
+- For variants with a nonzero UEP address, the payload writes 0 to the UEP word (`DisarmUep`). The release notes do not show that unsigned code runs after this write.
 - It replaces `/opt/etc/parseinfo.sh` with an AWK hook and keeps the vendor file as `/opt/etc/parseinfo.sh.physmap-orig`. `AT-HUB.service` runs the hook as root at boot.
 - The hook starts `/opt/usr/media/vprobe/vetro-agent.sh` through `/bin/bash -c`. That daemon reads its port and secret from `/opt/usr/home/owner/share/vetro-physmap-agent.json` and serves `SAMSUNG-TV-ROOT/1` on loopback.
-- A hard reboot after the hook install is needed before root connects.
+- The boot hook is not necessary for the first root. A hard reboot after the hook install is needed before the root daemon connects.
+- `vetro-cve.elf` and `modprobe_path` are a fallback only. Vetro uses the fallback when the `PTMU-1722.1` ALSA credential readback fails.
 
-Later preview builds (2.9.47 to 2.12.x) changed activation, service mode, lock handling and firmware target checks. See [physmap.md](physmap.md) for the decoded details, the limits and a TizenForge backend design.
+The firmware allowlist is the same in `rooting/service/platform.js` and in the payload. See [physmap.md](physmap.md) for the method details, the limits and the TizenForge port.
 
 ## Agent server (`rooting/service/root-agent.js`)
 
@@ -99,7 +101,7 @@ Vetro's Node client implements the same 24-byte SDB packet header, checksums, ma
 
 ## Sources used
 
-- Vetro local tree: `/tmp/vetro/rooting` at commit [`7879bd2`](https://github.com/andrearicci93/vetro/tree/7879bd2aedfd7aad40f1b23aa6247b4fe3725372) (`README.md`, `TIZEN10-ROOT.md`, `service/root-agent.js`, `service/sdb-tunnel.js`, `service/platform.js`, `service/root-preflight*.js`, `service/vddebugmenu.js`, `service/adb.js`, `service/tar.js`). The source paths in this page refer to this commit.
+- Vetro local tree: `/tmp/vetro/rooting` at commit [`7879bd2`](https://github.com/andrearicci93/vetro/tree/7879bd2aedfd7aad40f1b23aa6247b4fe3725372) (`README.md`, `TIZEN10-ROOT.md`, `service/root-agent.js`, `service/sdb-tunnel.js`, `service/platform.js`, `service/root-preflight*.js`, `service/vddebugmenu.js`, `service/adb.js`, `service/tar.js`). The archive and debug menu source paths in this page refer to this commit. The physmap backend is from release `v0.7.7` at tag [`v0.7.7`](https://github.com/andrearicci93/vetro/tree/v0.7.7).
 - Upstream references named by Vetro: [`samsung-tv-root` at commit `1f16770`](https://github.com/chris-ritsen/samsung-tv-root/tree/1f167702fc50b5ef5ae6b51a0195b25139442c7a) (Unlicense), [`geckods/samsung-tizen-root` at commit `ac632e6`](https://github.com/geckods/samsung-tizen-root/tree/ac632e6f08f953c00ed8efe5b6f494aec70770c2) (MIT), [`vetro` at commit `7879bd2`](https://github.com/andrearicci93/vetro/tree/7879bd2aedfd7aad40f1b23aa6247b4fe3725372) (MIT)
-- Physmap method: decoded from `VetroPhysmapPersist-2.9.46.tpk` (package `org.vetro.physmap` version 2.9.46) and messages of the Vetro community on Discord.
-- License files for Vetro-derived pieces in the loader repository: `crates/tizenforge-root/LICENSE-vetro`, `crates/tizenforge-root-core/LICENSE-vetro` and `crates/tizenforge-sdb/LICENSE-vetro`. The Tizen 10 `vddebugmenu` route also keeps `crates/tizenforge-root/LICENSE-samsung-tizen-root`. The agent and archive payloads translate the unchanged C# files of `samsung-tv-root`, so they keep only `LICENSE-samsung-tv-root`.
+- Physmap method: from Vetro release `v0.7.7`, `VetroPhysmapPersist-2.12.32.tpk` (package `org.vetro.physmap` version 2.12.32), and the earlier decoded `VetroPhysmapPersist-2.9.46.tpk` (package `org.vetro.physmap` version 2.9.46) with messages of the Vetro community on Discord.
+- License files for Vetro-derived pieces in the loader repository: `crates/tizenforge-root/LICENSE-vetro`, `crates/tizenforge-root-core/LICENSE-vetro`, `crates/tizenforge-root-physmap/LICENSE-vetro` and `crates/tizenforge-sdb/LICENSE-vetro`. The Tizen 10 `vddebugmenu` route also keeps `crates/tizenforge-root/LICENSE-samsung-tizen-root`. The agent and archive payloads translate the unchanged C# files of `samsung-tv-root`, so they keep only `LICENSE-samsung-tv-root`.

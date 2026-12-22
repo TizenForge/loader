@@ -122,7 +122,8 @@ pub fn cleanup_session(directory: &str) -> Result<()> {
 
 fn bootstrap_with_fallback<T>(sdb: &Sdb, package: &str, mut run: impl FnMut(&Sdb, RootBackend, bool) -> Result<T>) -> Result<T> {
     let platform_version = platform::release_platform_version();
-    let backend = platform::backend_for_platform_version(platform_version.as_deref());
+    let override_value = std::env::var("TIZENFORGE_ROOT_BACKEND").ok();
+    let backend = platform::bootstrap_backend_for(platform_version.as_deref(), override_value.as_deref());
     let mut result = run(sdb, backend, false);
     if let Err(error) = &result
         && backend == RootBackend::Archive
@@ -156,6 +157,7 @@ fn bootstrap(sdb: &Sdb, backend: RootBackend, package: &str, port: u16, secret: 
     match backend {
         RootBackend::Archive => bootstrap_archive(sdb, package, port, secret),
         RootBackend::VddebugMenu => bootstrap_vddebug(sdb, package, port, secret, vddebug_paced),
+        RootBackend::Physmap => Err(agent_error("the physmap backend does not use an SDB bootstrap")),
     }
 }
 
@@ -163,6 +165,7 @@ fn bootstrap_session(sdb: &Sdb, backend: RootBackend, package: &str, options: &S
     match backend {
         RootBackend::Archive => bootstrap_session_archive(sdb, package, options),
         RootBackend::VddebugMenu => bootstrap_session_vddebug(sdb, package, options, vddebug_paced),
+        RootBackend::Physmap => Err(agent_error("the physmap backend does not use an SDB bootstrap")),
     }
 }
 

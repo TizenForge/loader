@@ -3,7 +3,7 @@
 use crate::context::{Identity, resolve_context};
 use crate::loopback::connect_restoring;
 use crate::session;
-use crate::shell::{DotnetHost, RootShell};
+use crate::shell::{DotnetHost, RootBackend, RootShell, selected_backend};
 use crate::spec::Spec;
 use crate::switch::CONFIRM_PREFIX;
 use rand_core::{OsRng, RngCore};
@@ -13,7 +13,9 @@ use std::io::{self, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 const SWITCH_TIMEOUT: Duration = Duration::from_secs(120);
@@ -71,6 +73,18 @@ fn escalate(data_dir: &Path, app_dir: &Path, package: &str, arguments: &[Vec<u8>
 
     let result = (|| -> Result<i32, String> {
         let started = Instant::now();
+        if selected_backend() == RootBackend::Physmap {
+            append_log(data_dir, "using the physmap root path");
+            match switch_with_physmap(&host, package_root, data_dir, &spec_path, &token, &expected) {
+                Ok(child) => {
+                    append_log(data_dir, &format!("physmap switch confirmed in {} ms", started.elapsed().as_millis()));
+                    return Ok(child);
+                }
+                Err(error) => {
+                    append_log(data_dir, &format!("warning: the physmap root path failed: {error}"));
+                }
+            }
+        }
         match session::acquire(data_dir, &|message| append_log(data_dir, message)) {
             Ok((session, started_new)) => {
                 append_log(
@@ -100,6 +114,101 @@ fn escalate(data_dir: &Path, app_dir: &Path, package: &str, arguments: &[Vec<u8>
     })();
     let _ = crate::spec::remove(&spec_path);
     result.map(|child| (context_text, child))
+}
+
+fn switch_with_physmap(
+    host: &DotnetHost,
+    package_root: &Path,
+    data_dir: &Path,
+    spec_path: &Path,
+    token: &str,
+    expected: &Identity,
+) -> Result<i32, String> {
+    match tizenforge_root_physmap::root_current_process() {
+        Ok(report) => append_log(data_dir, &format!("physmap report:\n{report}")),
+        Err(error) => {
+            if !error.report().is_empty() {
+                append_log(data_dir, &format!("physmap report:\n{}", error.report()));
+            }
+            return Err(format!("physmap: {error}"));
+        }
+    }
+    if let Err(error) = set_smack_label("User") {
+        append_log(data_dir, &format!("warning: cannot set the Smack label to User: {error}"));
+    }
+    let command = host.switch_command(package_root, data_dir, spec_path);
+    let (stdout, stderr, code) = run_local_switch(data_dir, token, &command)?;
+    if code != 0 {
+        return Err(format!("the switch exited with code {code}: {}", stderr.trim()));
+    }
+    verify_confirmation(&stdout, &stderr, token, expected)
+}
+
+fn set_smack_label(label: &str) -> io::Result<()> {
+    let mut file = OpenOptions::new().write(true).open("/proc/self/attr/current")?;
+    file.write_all(label.as_bytes())
+}
+
+fn run_local_switch(data_dir: &Path, token: &str, command: &str) -> Result<(String, String, i32), String> {
+    let stdout_path = data_dir.join(format!(".tizenforge-switch-{token}.out"));
+    let stderr_path = data_dir.join(format!(".tizenforge-switch-{token}.err"));
+    let result = (|| -> Result<(String, String, i32), String> {
+        let stdout_file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&stdout_path)
+            .map_err(|error| format!("cannot make the switch output file: {error}"))?;
+        let stderr_file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&stderr_path)
+            .map_err(|error| format!("cannot make the switch error file: {error}"))?;
+        let mut builder = Command::new("/bin/sh");
+        builder
+            .arg("-c")
+            .arg(command)
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(stdout_file))
+            .stderr(Stdio::from(stderr_file))
+            .process_group(0);
+        let mut child = builder.spawn().map_err(|error| format!("cannot start the switch: {error}"))?;
+        let deadline = Instant::now() + SWITCH_TIMEOUT;
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) => {
+                    if Instant::now() >= deadline {
+                        kill_switch(&mut child);
+                        return Err("the switch did not finish in time".to_string());
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Err(error) => {
+                    kill_switch(&mut child);
+                    return Err(format!("cannot wait for the switch: {error}"));
+                }
+            }
+        };
+        let stdout = fs::read_to_string(&stdout_path).unwrap_or_default();
+        let stderr = fs::read_to_string(&stderr_path).unwrap_or_default();
+        let code = status.code().unwrap_or(1);
+        Ok((stdout, stderr, code))
+    })();
+    let _ = fs::remove_file(&stdout_path);
+    let _ = fs::remove_file(&stderr_path);
+    result
+}
+
+fn kill_switch(child: &mut Child) {
+    let pid = child.id() as i32;
+    // SAFETY: the switch shell is in its own process group with the child pid as the group id.
+    unsafe {
+        libc::kill(-pid, libc::SIGKILL);
+        libc::kill(pid, libc::SIGKILL);
+    }
+    let _ = child.wait();
 }
 
 fn switch_with_root_shell(
