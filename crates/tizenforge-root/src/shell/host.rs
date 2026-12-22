@@ -2,6 +2,7 @@
 
 use crate::shell::{Error, Result};
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 const HOST_DLL: &str = "bin/TizenForge.Loader.dll";
@@ -41,11 +42,11 @@ impl DotnetHost {
             return Err(Error::Host(format!("cannot find the .NET host in {}", dll.display())));
         }
         let runtime = find_runtime().ok_or_else(|| Error::Host("cannot find the .NET runtime".to_string()))?;
-        let executable = if Path::new(CORERUN).is_file() {
+        let executable = if is_executable(Path::new(CORERUN)) {
             HostExecutable::RuntimeHost(PathBuf::from(CORERUN))
-        } else if Path::new(DOTNET_INHOUSE).is_file() {
+        } else if is_executable(Path::new(DOTNET_INHOUSE)) {
             HostExecutable::Inhouse(PathBuf::from(DOTNET_INHOUSE))
-        } else if let Some(loader) = DYNAMIC_LOADERS.iter().map(PathBuf::from).find(|path| path.is_file()) {
+        } else if let Some(loader) = DYNAMIC_LOADERS.iter().map(PathBuf::from).find(|path| is_executable(path)) {
             HostExecutable::Loader { loader, dotnet: PathBuf::from(DOTNET) }
         } else {
             HostExecutable::Direct(PathBuf::from(DOTNET))
@@ -104,6 +105,10 @@ impl DotnetHost {
         }
         command
     }
+}
+
+fn is_executable(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
 }
 
 fn find_runtime() -> Option<PathBuf> {
@@ -230,6 +235,21 @@ mod tests {
         assert!(single.contains("--base-dir '/opt/my app' --data-dir /data -- --tizenforge-switch '/data/a'\\''b'"));
         assert_eq!(quote("/opt/app/bin/Runner.dll"), "/opt/app/bin/Runner.dll");
         assert_eq!(quote("/opt/my app/bin"), "'/opt/my app/bin'");
+    }
+
+    #[test]
+    fn only_an_executable_file_is_a_host() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let path = std::env::temp_dir().join(format!("tizenforge-host-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        fs::write(&path, b"host").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(!is_executable(&path));
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(is_executable(&path));
+        fs::remove_file(&path).unwrap();
+        assert!(!is_executable(&path));
+        assert!(!is_executable(&std::env::temp_dir()));
     }
 
     #[test]
