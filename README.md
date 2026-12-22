@@ -2,11 +2,13 @@
 
 # TizenForge Loader
 
-> Most of the code and the documentation in this repository were written with AI tools.
+Build a native Rust library into a Samsung TV app. Loader supplies the toolchain, the .NET host and the Nix packaging function. You can use the Rust standard library without installing the Tizen SDK or obtaining a Samsung partner account.
 
-Write native apps for Samsung Tizen TVs in Rust, with the full standard library. You do not need the Tizen SDK or a Samsung partner account.
+- **Building a first app?** Start with a [Platform template](https://github.com/TizenForge/platform#start-a-tv-app) for a window and remote input.
+- **Packaging your own library?** Follow the [minimal example](#getting-started) below. It prints a message and exits without opening a window.
+- **Installing a finished package?** Use the [TizenForge CLI](https://github.com/TizenForge/tizenforge). It handles installation and removal on the TV.
 
-Samsung TVs refuse native code that Samsung did not sign. They do run .NET apps. `loader` puts your Rust library into a .NET app package, and loads the library into memory when the app starts. The TV then runs your code as a normal app.
+A normal windowed app needs Developer Mode. Reading logs and enabling startup services require root. The [compatibility notes](https://github.com/TizenForge/tizenforge/blob/main/docs/compatibility.md) distinguish test results from target versions.
 
 ## What you get
 
@@ -102,6 +104,8 @@ The package contains the .NET host `TizenForge.Loader.dll`, which is the same fo
 - [Crash diagnosis](docs/crashes.md): finding the function of a crash.
 - [TV session notes](docs/root): the root session, the archive route, the agent protocol and the privilege levels.
 - [SDB notes](docs/sdb): the wire protocol, appinstall, the Host PC IP, concurrency and the loopback override.
+
+> Most of the code and the documentation in this repository were written with AI tools.
 
 ## License
 
