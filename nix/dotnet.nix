@@ -11,7 +11,7 @@
 }:
 stdenvNoCC.mkDerivation {
   inherit pname src;
-  version = "0.1.0";
+  version = "0.2.0";
   nativeBuildInputs = [ dotnet-sdk_6 ];
   env = {
     DOTNET_CLI_TELEMETRY_OPTOUT = "1";

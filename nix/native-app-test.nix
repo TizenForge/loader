@@ -12,7 +12,7 @@ let
     id = "test";
     name = "Test";
     prefix = "org.example";
-    version = "0.1.0";
+    version = "0.2.0";
     prebuilt = "${loader}/libtfloader.so";
   };
   workspaceArgs = {
@@ -146,7 +146,7 @@ runCommand "tizenforge-native-app-test" { nativeBuildInputs = [ unzip ]; } ''
   [ "$(awk '$4 ~ /\.dll$/ {print $4}' main.txt)" = bin/TizenForge.Loader.dll ]
   ! grep -q ' res/app/libtfroot.so$' main.txt
   for file in LICENSE README.txt THIRD-PARTY.txt rust-std.html; do grep -q " res/licenses/$file$" main.txt; done
-  unzip -p ${withFiles [ ]}/org.example.test.tpk res/licenses/README.txt | grep -qF 'tag v0.1.0'
+  unzip -p ${withFiles [ ]}/org.example.test.tpk res/licenses/README.txt | grep -qF 'tag v0.2.0'
   unzip -p ${licensedApp}/org.example.test.tpk res/licenses/OFL.txt | grep -qx 'font license'
   unzip -p ${rootApp}/org.example.test.tpk res/licenses/THIRD-PARTY.txt | grep -q '^base64 '
   unzip -p ${withFiles [ ]}/org.example.test.tpk tizen-manifest.xml > main.xml

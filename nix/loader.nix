@@ -11,7 +11,7 @@
 # with the relocation types of crates/tizenforge-loader/src/relocate.rs. Nothing sets up TLS or runs constructors for the loader.
 stdenvNoCC.mkDerivation {
   pname = "tizenforge-loader";
-  version = "0.1.0";
+  version = "0.2.0";
   src = lib.fileset.toSource {
     root = ../crates/tizenforge-loader;
     fileset = ../crates/tizenforge-loader/src;
