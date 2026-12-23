@@ -18,6 +18,9 @@ use std::time::{Duration, Instant};
 
 const SWITCH_TIMEOUT: Duration = Duration::from_secs(120);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+/// The root service opens its socket some seconds after the first apps start at boot, so an app waits until this uptime.
+const BOOT_WAIT: Duration = Duration::from_secs(60);
+const CONNECT_RETRY: Duration = Duration::from_millis(100);
 const LOG_NAME: &str = "tizenforge-loader.log";
 
 /// Runs the escalation from the owner process and returns the context text on success.
@@ -92,12 +95,29 @@ fn execute(command: &str, timeout: Duration) -> Result<service::CommandOutput, S
     let seconds = timeout.as_secs().clamp(1, u64::from(service::MAX_TIMEOUT_SECONDS)) as u32;
     let request = service::exec_request(command, seconds).map_err(|error| error.to_string())?;
     let path = service::socket_path();
-    let mut stream =
-        UnixStream::connect(&path).map_err(|error| format!("the root service is not available at {}: {error}", path.display()))?;
+    let mut stream = connect(&path, || uptime().is_some_and(|uptime| uptime < BOOT_WAIT))
+        .map_err(|error| format!("the root service is not available at {}: {error}", path.display()))?;
     stream.set_read_timeout(Some(timeout + Duration::from_secs(5))).map_err(|error| error.to_string())?;
     stream.set_write_timeout(Some(CONNECT_TIMEOUT)).map_err(|error| error.to_string())?;
     stream.write_all(&request).map_err(|error| error.to_string())?;
     service::read_exec_reply(&mut stream).map_err(|error| error.to_string())
+}
+
+/// Connects to the root service, and tries again while `waits` is true and the service does not listen yet.
+fn connect(path: &Path, waits: impl Fn() -> bool) -> io::Result<UnixStream> {
+    loop {
+        match UnixStream::connect(path) {
+            Err(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused) && waits() => {
+                std::thread::sleep(CONNECT_RETRY);
+            }
+            result => return result,
+        }
+    }
+}
+
+fn uptime() -> Option<Duration> {
+    let seconds: f64 = fs::read_to_string("/proc/uptime").ok()?.split_whitespace().next()?.parse().ok()?;
+    Duration::try_from_secs_f64(seconds).ok()
 }
 
 fn verify_confirmation(stdout: &str, stderr: &str, token: &str, expected: &Identity) -> Result<i32, String> {
@@ -259,6 +279,26 @@ mod tests {
         let expected = expected();
         let line = format!("{CONFIRM_PREFIX} token {} 4321\nextra\n", expected.encode());
         assert_eq!(verify_confirmation(&line, "", "token", &expected).unwrap(), 4321);
+    }
+
+    #[test]
+    fn a_connection_waits_for_the_socket_only_during_the_boot() {
+        let path = env::temp_dir().join(format!("tizenforge-root-connect-{}.sock", std::process::id()));
+        let _ = fs::remove_file(&path);
+        assert_eq!(connect(&path, || false).unwrap_err().kind(), io::ErrorKind::NotFound);
+        let service = std::thread::spawn({
+            let path = path.clone();
+            move || {
+                std::thread::sleep(Duration::from_millis(250));
+                std::os::unix::net::UnixListener::bind(path).unwrap()
+            }
+        });
+        let started = Instant::now();
+        assert!(connect(&path, || started.elapsed() < Duration::from_secs(10)).is_ok());
+        drop(service.join().unwrap());
+        assert_eq!(connect(&path, || false).unwrap_err().kind(), io::ErrorKind::ConnectionRefused);
+        fs::remove_file(&path).unwrap();
+        assert!(uptime().is_some());
     }
 
     #[test]
