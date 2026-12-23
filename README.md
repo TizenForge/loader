@@ -102,8 +102,9 @@ The package contains the .NET host `TizenForge.Loader.dll`, which is the same fo
 - [Package signing](docs/signing.md): certificates.
 - [What UEP allows](docs/uep.md): executable checks and scripts.
 - [Crash diagnosis](docs/crashes.md): finding the function of a crash.
-- [TV session notes](docs/root): the root session, the archive route, the agent protocol and the privilege levels.
-- [SDB notes](docs/sdb): the wire protocol, appinstall, the Host PC IP, concurrency and the loopback override.
+- [Privilege levels on the TV](docs/root/privilege-levels.md): the contexts and the credentials each one holds.
+- [TizenForge Root](https://github.com/TizenForge/root): the root service and the methods that establish root.
+- [SDB notes](https://github.com/TizenForge/sdb/tree/main/docs): the wire protocol, appinstall, the Host PC IP, concurrency and the loopback override.
 
 > Most of the code and the documentation in this repository were written with AI tools.
 
@@ -115,6 +116,6 @@ This program is released under the [GNU General Public License v3.0](LICENSE) (G
 
 TizenForge is an independent project. Samsung, Google and The Linux Foundation do not make, approve or support it. Samsung is a trademark of Samsung Electronics Co., Ltd. Tizen is a trademark of The Linux Foundation. Android and Google Play are trademarks of Google LLC. Other names are trademarks of their owners.
 
-Some crates translate or adapt upstream projects: `samsung-tv-root` (Unlicense), `vetro` (MIT), `samsung-tizen-root` (MIT) and `samsung-tv-tools` (MIT). The README of each crate names its source and its upstream license file.
+The root tools that translate or adapt upstream projects are in the [TizenForge Root](https://github.com/TizenForge/root) repository.
 
 `nix/sign/tizen_sign.py` comes from samsung-tv-tools by invaliddayta, under the MIT license in `nix/sign/LICENSE-tizen-sign`. The certificates in `nix/sign/certificates` are public development certificates: the sample author certificate of vitalets/docker-tizen-webos-sdk and the Tizen Public Distributor Signer of Tizen Studio.

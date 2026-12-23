@@ -89,7 +89,7 @@ the workspace root before packing. Standalone apps keep `crate = ./.;`.
 | `nodisplay` | `false` | Hides the app from the app lists of the TV. |
 | `taskmanage` | `!nodisplay` | Shows the app in the list of running apps. A service always has `false`. |
 | `splashScreen` | `true` | Writes `splash-screen-display` in the manifest. With `false`, the TV shows no launch screen of its own before the first frame of the app. |
-| `context` | `owner` | The identity of the app: `owner`, `sdk`, `root`, or an attribute set with `uid`, `gid`, `groups`, `capabilities` and `smack`. [The root session](root/session.md) describes it. |
+| `context` | `owner` | The identity of the app: `owner`, `sdk`, `root`, or an attribute set with `uid`, `gid`, `groups`, `capabilities` and `smack`. [Privilege levels](root/privilege-levels.md) describes the identities. |
 | `metadata` | `{ }` | More `<metadata>` keys and values of the main app in the manifest. |
 
 Each app gets `http://samsung.com/tv/metadata/use.network` with the value `false`, so it starts while the network is down. Without the key, the TV shows "No Network Connection" in place of the app. An app that cannot start without the network sets the key to `"true"` in `metadata`.

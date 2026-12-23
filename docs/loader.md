@@ -20,7 +20,7 @@ A package can contain more apps through `extraApps`. The manifest lists them bef
 
 ## Privilege context
 
-A package can request a privilege context with `context` in `lib.nativeApp`: `owner` (the default), `sdk`, `root` or an exact identity. For another context, the host starts a root session and starts the app again with that identity. The value is not a security boundary, because every app of loader can use this route. [The root session](root/session.md) describes the steps, and [privilege levels](root/privilege-levels.md) gives the measured identities.
+A package can request a privilege context with `context` in `lib.nativeApp`: `owner` (the default), `sdk`, `root` or an exact identity. For another context, the host loads `libtfroot.so`. The library asks the persistent TizenForge Root service to start the app again with that identity. When the root service is not active, the app exits with code 1. The value is not a security boundary, because every app of loader can use this route. The TizenForge Root project describes the root service. [Privilege levels](root/privilege-levels.md) gives the measured identities.
 
 ## More native libraries and programs
 

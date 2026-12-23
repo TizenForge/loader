@@ -25,28 +25,6 @@ pub struct Host {
     pub package: *const c_char,
 }
 
-/// Returns the process arguments after the program name.
-///
-/// # Safety
-/// `host` must point to a valid [`Host`] whose pointers are valid until the call returns.
-pub unsafe fn arguments(host: &Host) -> Vec<String> {
-    let mut arguments = Vec::new();
-    if !host.argv.is_null() && host.argc > 0 {
-        // SAFETY: the host gives argc valid pointers in argv for the lifetime of the call.
-        let entries = unsafe { std::slice::from_raw_parts(host.argv, host.argc as usize) };
-        for &entry in entries {
-            if !entry.is_null() {
-                // SAFETY: each entry is a NUL-terminated string from the host.
-                arguments.push(unsafe { CStr::from_ptr(entry) }.to_string_lossy().into_owned());
-            }
-        }
-    }
-    if !arguments.is_empty() {
-        arguments.remove(0);
-    }
-    arguments
-}
-
 /// Returns the process arguments after the program name as raw bytes.
 ///
 /// # Safety
@@ -67,18 +45,6 @@ pub unsafe fn argument_bytes(host: &Host) -> Vec<Vec<u8>> {
         arguments.remove(0);
     }
     arguments
-}
-
-/// Returns the package folder name when the host sets one.
-///
-/// # Safety
-/// `host` must point to a valid [`Host`] whose pointers are valid until the call returns.
-pub unsafe fn package(host: &Host) -> Option<String> {
-    if host.package.is_null() {
-        return None;
-    }
-    // SAFETY: the non-null pointer is a NUL-terminated string from the host.
-    Some(unsafe { CStr::from_ptr(host.package) }.to_string_lossy().into_owned())
 }
 
 /// Returns a required host string.

@@ -1,7 +1,7 @@
 //! The root-side switch that starts the app again with the requested context.
 
 use crate::context::{Identity, resolve_context};
-use crate::shell::DotnetHost;
+use crate::dotnet::DotnetHost;
 use crate::spec::{self, Spec};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -102,7 +102,7 @@ pub fn run(spec_path: &str) -> Result<(), String> {
     spec::remove(Path::new(spec_path))?;
     let context = resolve_context(&spec.context)?;
     let expected = context.expected();
-    let host = DotnetHost::open(&spec.package_root).map_err(|error| error.to_string())?;
+    let host = DotnetHost::open(&spec.package_root)?;
     if host.dll_path() != spec.host_dll {
         return Err("the switch specification names a different .NET host".to_string());
     }

@@ -20,6 +20,7 @@
   package,
   library,
   platform,
+  loaderSource ? null,
   glibc,
   mode ? "release",
   env ? { },
@@ -46,6 +47,19 @@ let
   platformCrates =
     if platform == null then { } else import ./cargo-members.nix { inherit lib; } platform;
   platformFolders = lib.unique (lib.attrValues platformCrates);
+  appManifests =
+    [ (crate + "/Cargo.toml") ]
+    ++ map (folder: crate + "/${folder}/Cargo.toml") (lib.remove "." (lib.attrValues members));
+  loaderTree =
+    if loaderSource != null && lib.any (path: lib.hasInfix "TizenForge/loader" (builtins.readFile path)) appManifests then
+      loaderSource
+    else
+      null;
+  loaderCrates =
+    if loaderTree == null then { } else import ./cargo-members.nix { inherit lib; } loaderTree;
+  loaderFolders = lib.unique (lib.attrValues loaderCrates);
+  pathCrateNames = lib.attrNames platformCrates ++ lib.attrNames loaderCrates;
+  usePathSources = platform != null || loaderTree != null;
   without =
     names: src:
     lib.cleanSourceWith {
@@ -74,15 +88,15 @@ let
       "flake.lock"
       "flake.nix"
     ]
-    ++ lib.optional (platform != null) "Cargo.lock"
+    ++ lib.optional usePathSources "Cargo.lock"
   ) crate;
-  # Cargo.lock gives the platform crates a git source, and the build uses platform as a path in their place.
+  # Cargo.lock gives the platform and loader crates a git source, and the build uses the flake inputs in their place.
   withoutGitSource =
     text:
     let
       entries = lib.splitString "\n\n" text;
       isPlatform =
-        entry: lib.any (name: lib.hasInfix "\nname = \"${name}\"\n" entry) (lib.attrNames platformCrates);
+        entry: lib.any (name: lib.hasInfix "\nname = \"${name}\"\n" entry) pathCrateNames;
       strip =
         entry:
         lib.concatStringsSep "\n" (
@@ -91,7 +105,7 @@ let
     in
     lib.concatMapStringsSep "\n\n" (entry: if isPlatform entry then strip entry else entry) entries;
   lockFile =
-    if platform == null then
+    if !usePathSources then
       crate + "/Cargo.lock"
     else
       builtins.toFile "Cargo.lock" (withoutGitSource (builtins.readFile (crate + "/Cargo.lock")));
@@ -233,27 +247,50 @@ let
         folder: stubLibrary (git.checkout + "/${folder}") "$out/${git.folder}/${folder}"
       ) (lib.attrValues git.crates)
     ) gitSources
+    + lib.optionalString (loaderTree != null) (
+      ''
+        mkdir -p $out/loader
+      ''
+      + lib.optionalString (!lib.elem "." loaderFolders) ''
+        cp ${manifest "Cargo.toml" (loaderTree + "/Cargo.toml")} $out/loader/Cargo.toml
+      ''
+      + lib.concatMapStrings (
+        folder:
+        let
+          source = loaderTree + "/${folder}";
+          stub = "$out/loader/${folder}";
+        in
+        stubLibrary source stub
+      ) loaderFolders
+    )
   );
-  platformPath = path: ''
-    chmod u+w Cargo.toml
-    manifests=(Cargo.toml ${
-      lib.concatMapStringsSep " " (folder: lib.escapeShellArg "${folder}/Cargo.toml") (
-        lib.remove "." (lib.attrValues members)
-      )
-    })
-    url=$(sed -n -E 's/^(${lib.concatStringsSep "|" (lib.attrNames platformCrates)}) *=.*git *= *"([^"]*)".*/\2/p' "''${manifests[@]}" | head -n 1)
-    if [ -z "$url" ]; then
-      echo "error: Cargo.toml has no git dependency on the platform" >&2
-      exit 1
-    fi
-    # The patch puts the local platform in place of its git source, also for the git dependencies of the app.
-    printf '\n[patch."%s"]\n' "$url" >> Cargo.toml
-    ${lib.concatStrings (
-      lib.mapAttrsToList (name: folder: ''
-        echo '${name} = { path = "${path}/${folder}" }' >> Cargo.toml
-      '') platformCrates
-    )}
-  '';
+  pathPatch =
+    name: crates: path:
+    let
+      crateNames = lib.attrNames crates;
+    in
+    ''
+      chmod u+w Cargo.toml
+      manifests=(Cargo.toml ${
+        lib.concatMapStringsSep " " (folder: lib.escapeShellArg "${folder}/Cargo.toml") (
+          lib.remove "." (lib.attrValues members)
+        )
+      })
+      url=$(sed -n -E 's/^(${lib.concatStringsSep "|" crateNames}) *=.*git *= *"([^"]*)".*/\2/p' "''${manifests[@]}" | head -n 1)
+      if [ -z "$url" ]; then
+        echo "error: Cargo.toml has no git dependency on the ${name}" >&2
+        exit 1
+      fi
+      # The patch puts the local ${name} in place of its git source, also for the git dependencies of the app.
+      printf '\n[patch."%s"]\n' "$url" >> Cargo.toml
+      ${lib.concatStrings (
+        lib.mapAttrsToList (crate: folder: ''
+          echo '${crate} = { path = "${path}/${folder}" }' >> Cargo.toml
+        '') crates
+      )}
+    '';
+  platformPath = pathPatch "platform" platformCrates;
+  loaderPath = pathPatch "loader" loaderCrates;
   # The stubs take the place of the git crates in the dependency build.
   gitStubs = ''
     chmod u+w Cargo.toml
@@ -306,6 +343,7 @@ let
       prePatch =
         keepVendorTimes
         + lib.optionalString (platform != null) (platformPath "${stubs}/platform")
+        + lib.optionalString (loaderTree != null) (loaderPath "${stubs}/loader")
         + gitStubs;
       buildPhase = ''
         runHook preBuild
@@ -335,7 +373,8 @@ let
       # The licenses of the git crates need their real sources.
       prePatch =
         "cp --no-preserve=mode ${lockFile} Cargo.lock\n"
-        + lib.optionalString (platform != null) (platformPath "${stubs}/platform");
+        + lib.optionalString (platform != null) (platformPath "${stubs}/platform")
+        + lib.optionalString (loaderTree != null) (loaderPath "${stubs}/loader");
       nativeBuildInputs = common.nativeBuildInputs ++ [ python3 ];
       buildPhase = ''
         cargo metadata --offline --format-version 1 --filter-platform ${tv.rustTarget} > metadata.json
@@ -357,12 +396,11 @@ stdenv.mkDerivation (
       + ''
         zstd -d < ${dependencies}/target.tar.zst | tar -x
       ''
-      + lib.optionalString (platform != null) (
-        ''
-          cp --no-preserve=mode ${lockFile} Cargo.lock
-        ''
-        + platformPath "${platformSource}"
-      );
+      + lib.optionalString usePathSources ''
+        cp --no-preserve=mode ${lockFile} Cargo.lock
+      ''
+      + lib.optionalString (platform != null) (platformPath "${platformSource}")
+      + lib.optionalString (loaderTree != null) (loaderPath "${loaderTree}");
     buildPhase = ''
       runHook preBuild
       ${cargoEnvironment}

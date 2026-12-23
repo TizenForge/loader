@@ -117,27 +117,6 @@
             export CARGO_TARGET_${tv.cargoEnv}_LINKER=${toolchain.linker}
             export CARGO_TARGET_${tv.cargoEnv}_RUSTFLAGS="${tv.rustFlags}"
           '';
-          rootNative = withDependencies "root-payload" {
-            nativeBuildInputs = [
-              rustc-cross
-              rustc-cross.rustPlatform.cargoSetupHook
-            ];
-            buildPhase = ''
-              ${cargoCross}
-              cargo build --offline --locked --release --target ${tv.rustTarget} \
-                -p tizenforge-root-agent -p tizenforge-root-archive -p tizenforge-root-session
-            '';
-            finalBuild = ''
-              ${cargoCross}
-              cargo build --offline --locked --release --target ${tv.rustTarget} \
-                -p tizenforge-root-agent -p tizenforge-root-archive -p tizenforge-root-session
-            '';
-            finalInstall = ''
-              install -Dm444 target/${tv.rustTarget}/release/libtizenforge_root_agent.so $out/libtizenforge_root_agent.so
-              install -Dm444 target/${tv.rustTarget}/release/libtizenforge_root_archive.so $out/libtizenforge_root_archive.so
-              install -Dm444 target/${tv.rustTarget}/release/libtizenforge_root_session.so $out/libtizenforge_root_session.so
-            '';
-          };
           rustc-cross = pkgs.callPackage ./nix/toolchain/rust.nix { inherit tv; };
           dotnetProject = pkgs.callPackage ./nix/dotnet.nix { inherit dotnet-sdk_6; };
           toolchain = pkgs.callPackage ./nix/toolchain/zig.nix { inherit tv; };
@@ -163,16 +142,7 @@
               binutils
               ;
           };
-          rootPayload = pkgs.runCommand "tizenforge-root-payload" { passthru.metadata = rootMetadata; } ''
-            mkdir -p $out
-            install -Dm444 ${host}/TizenForge.Loader.dll $out/TizenForge.Loader.dll
-            install -Dm444 ${loader}/libtfloader.so $out/libtfloader.so
-            install -Dm444 ${rootNative}/libtizenforge_root_archive.so $out/libtizenforge_root_archive.so
-            install -Dm444 ${rootNative}/libtizenforge_root_agent.so $out/libtizenforge_root_agent.so
-            install -Dm444 ${rootNative}/libtizenforge_root_session.so $out/libtizenforge_root_session.so
-          '';
           tfroot = withDependencies "tfroot" {
-            TIZENFORGE_ROOT_PAYLOAD_DIR = "${rootPayload}";
             nativeBuildInputs = [
               rustc-cross
               rustc-cross.rustPlatform.cargoSetupHook
@@ -204,6 +174,7 @@
           };
           nativeApp = pkgs.callPackage ./nix/native-app.nix {
             signer = sign;
+            source = self;
             inherit
               testRoot
               rustc-cross
@@ -229,9 +200,17 @@
               sign
               toolchain
               tv
-              rootPayload
               ;
           };
+          nativeLibrary = pkgs.callPackage ./nix/native-library.nix {
+            inherit
+              rustc-cross
+              toolchain
+              testRoot
+              tv
+              ;
+          };
+          cargoMembers = import ./nix/cargo-members.nix { inherit lib; };
           container = pkgs.callPackage ./nix/container.nix {
             inherit
               devShell
@@ -250,6 +229,8 @@
           libs.${system} = {
             inherit
               nativeApp
+              nativeLibrary
+              cargoMembers
               dotnetProject
               netstandard
               toolchain
@@ -268,7 +249,6 @@
               toolchain
               glibcCheck
               ;
-            root-payload = rootPayload;
             libtfroot = tfroot;
           };
           checks.${system} = {
@@ -281,7 +261,6 @@
               toolchain-test
               ;
             tests = withDependencies "tests" {
-              TIZENFORGE_ROOT_PAYLOAD_DIR = "${rootPayload}";
               nativeBuildInputs = [
                 pkgs.bash
                 rustc-cross
@@ -300,7 +279,6 @@
                 '';
               in
               withDependencies "clippy" {
-                TIZENFORGE_ROOT_PAYLOAD_DIR = "${rootPayload}";
                 nativeBuildInputs = [
                   rustc-cross
                   rustc-cross.rustPlatform.cargoSetupHook

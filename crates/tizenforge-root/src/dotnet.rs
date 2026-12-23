@@ -1,6 +1,5 @@
-//! Starts a library of the app package in a root shell through the .NET host.
+//! The .NET host and the newest .NET runtime of the TV.
 
-use crate::shell::{Error, Result};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -36,12 +35,12 @@ pub struct DotnetHost {
 
 impl DotnetHost {
     /// Finds `bin/TizenForge.Loader.dll` in `package_root` and the newest .NET runtime of the TV.
-    pub fn open(package_root: &Path) -> Result<DotnetHost> {
+    pub fn open(package_root: &Path) -> Result<DotnetHost, String> {
         let dll = package_root.join(HOST_DLL);
         if !dll.is_file() {
-            return Err(Error::Host(format!("cannot find the .NET host in {}", dll.display())));
+            return Err(format!("cannot find the .NET host in {}", dll.display()));
         }
-        let runtime = find_runtime().ok_or_else(|| Error::Host("cannot find the .NET runtime".to_string()))?;
+        let runtime = find_runtime().ok_or_else(|| "cannot find the .NET runtime".to_string())?;
         let executable = if is_executable(Path::new(CORERUN)) {
             HostExecutable::RuntimeHost(PathBuf::from(CORERUN))
         } else if is_executable(Path::new(DOTNET_INHOUSE)) {
@@ -81,7 +80,7 @@ impl DotnetHost {
         vec!["--clr-path".to_string(), self.runtime.to_string_lossy().into_owned(), self.dll.to_string_lossy().into_owned()]
     }
 
-    /// Builds a foreground command for the root shell that starts `libtfroot.so` in switch mode.
+    /// Builds a foreground command for the root service that starts `libtfroot.so` in switch mode.
     ///
     /// It prints the confirmation of the switch on standard output and returns the exit code of the switch.
     pub fn switch_command(&self, package_root: &Path, data_dir: &Path, spec_path: &Path) -> String {

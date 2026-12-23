@@ -148,7 +148,7 @@ runCommand "tizenforge-native-app-test" { nativeBuildInputs = [ unzip ]; } ''
   for file in LICENSE README.txt THIRD-PARTY.txt rust-std.html; do grep -q " res/licenses/$file$" main.txt; done
   unzip -p ${withFiles [ ]}/org.example.test.tpk res/licenses/README.txt | grep -qF 'tag v0.1.0'
   unzip -p ${licensedApp}/org.example.test.tpk res/licenses/OFL.txt | grep -qx 'font license'
-  unzip -p ${rootApp}/org.example.test.tpk res/licenses/THIRD-PARTY.txt | grep -q '^rsa '
+  unzip -p ${rootApp}/org.example.test.tpk res/licenses/THIRD-PARTY.txt | grep -q '^base64 '
   unzip -p ${withFiles [ ]}/org.example.test.tpk tizen-manifest.xml > main.xml
   grep -qF 'appid="org.example.test" exec="TizenForge.Loader.dll" type="dotnet"' main.xml
   grep -qF 'key="tizenforge.loader.library" value="libtfloader.so"' main.xml

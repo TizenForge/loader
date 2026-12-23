@@ -23,6 +23,7 @@
   rootLibrary,
   rootMetadata,
   capabilities,
+  source ? null,
 }:
 args@{
   crate ? null,
@@ -116,6 +117,7 @@ let
           env
           testInputs
           ;
+        loaderSource = source;
       };
 
   native = nativeLibrary "release";
@@ -234,7 +236,7 @@ let
   metadataInputs =
     lib.optional (root != null)
       "${native.metadata}:${if package != null then package else cargo.package.name}"
-    ++ lib.optional usesRoot "${rootMetadata}:tizenforge-root,tizenforge-root-agent,tizenforge-root-archive,tizenforge-root-session";
+    ++ lib.optional usesRoot "${rootMetadata}:tizenforge-root";
   licenseFolder = runCommand "${packageId}-licenses" { nativeBuildInputs = [ python3 ]; } ''
     mkdir $out
     cp ${projectLicense} $out/LICENSE

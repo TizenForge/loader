@@ -1,24 +1,23 @@
-//! The owner-side coordinator that starts the root switch and checks its confirmation.
+//! The owner-side coordinator that asks the root service for the switch and checks its confirmation.
 
 use crate::context::{Identity, resolve_context};
-use crate::loopback::connect_restoring;
-use crate::session;
-use crate::shell::{DotnetHost, RootBackend, RootShell, selected_backend};
+use crate::dotnet::DotnetHost;
+use crate::service;
 use crate::spec::Spec;
 use crate::switch::CONFIRM_PREFIX;
 use rand_core::{OsRng, RngCore};
 use std::env;
 use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
-use std::os::unix::process::CommandExt;
+use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 const SWITCH_TIMEOUT: Duration = Duration::from_secs(120);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const LOG_NAME: &str = "tizenforge-loader.log";
 
 /// Runs the escalation from the owner process and returns the context text on success.
@@ -47,7 +46,7 @@ fn escalate(data_dir: &Path, app_dir: &Path, package: &str, arguments: &[Vec<u8>
     let package_root =
         app_dir.parent().and_then(Path::parent).ok_or_else(|| format!("{} is not the res/app folder of a package", app_dir.display()))?;
     fs::create_dir_all(data_dir).map_err(|error| format!("cannot create {}: {error}", data_dir.display()))?;
-    let host = DotnetHost::open(package_root).map_err(|error| error.to_string())?;
+    let host = DotnetHost::open(package_root)?;
 
     let mut token_bytes = [0u8; 16];
     OsRng.try_fill_bytes(&mut token_bytes).map_err(|error| format!("cannot make the switch token: {error}"))?;
@@ -73,171 +72,46 @@ fn escalate(data_dir: &Path, app_dir: &Path, package: &str, arguments: &[Vec<u8>
 
     let result = (|| -> Result<i32, String> {
         let started = Instant::now();
-        if selected_backend() == RootBackend::Physmap {
-            append_log(data_dir, "using the physmap root path");
-            match switch_with_physmap(&host, package_root, data_dir, &spec_path, &token, &expected) {
-                Ok(child) => {
-                    append_log(data_dir, &format!("physmap switch confirmed in {} ms", started.elapsed().as_millis()));
-                    return Ok(child);
-                }
-                Err(error) => {
-                    append_log(data_dir, &format!("warning: the physmap root path failed: {error}"));
-                }
-            }
+        let command = host.switch_command(package_root, data_dir, &spec_path);
+        let output = execute(&command, SWITCH_TIMEOUT)?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if output.exit_code != 0 {
+            return Err(format!("the switch exited with code {}: {}", output.exit_code, stderr.trim()));
         }
-        match session::acquire(data_dir, &|message| append_log(data_dir, message)) {
-            Ok((session, started_new)) => {
-                append_log(
-                    data_dir,
-                    &format!(
-                        "{} root session on port {} in {} ms",
-                        if started_new { "started" } else { "reused" },
-                        session.port(),
-                        started.elapsed().as_millis()
-                    ),
-                );
-                let command = host.switch_command(package_root, data_dir, &spec_path);
-                let output = session::execute(&session, &command, SWITCH_TIMEOUT.as_secs() as u32)
-                    .map_err(|error| format!("root session command: {error}"))?;
-                let stdout = String::from_utf8_lossy(&output.stdout);
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                if output.code != 0 {
-                    return Err(format!("the switch exited with code {}: {}", output.code, stderr.trim()));
-                }
-                verify_confirmation(&stdout, &stderr, &token, &expected)
-            }
-            Err(error) => {
-                append_log(data_dir, &format!("warning: cannot use the root session, using a one-shot root shell: {error}"));
-                switch_with_root_shell(&host, package_root, data_dir, &spec_path, &token, &expected)
-            }
-        }
+        let child = verify_confirmation(&stdout, &stderr, &token, &expected)?;
+        append_log(data_dir, &format!("root service switch confirmed in {} ms", started.elapsed().as_millis()));
+        Ok(child)
     })();
     let _ = crate::spec::remove(&spec_path);
     result.map(|child| (context_text, child))
 }
 
-fn switch_with_physmap(
-    host: &DotnetHost,
-    package_root: &Path,
-    data_dir: &Path,
-    spec_path: &Path,
-    token: &str,
-    expected: &Identity,
-) -> Result<i32, String> {
-    match tizenforge_root_physmap::root_current_process() {
-        Ok(report) => append_log(data_dir, &format!("physmap report:\n{report}")),
-        Err(error) => {
-            if !error.report().is_empty() {
-                append_log(data_dir, &format!("physmap report:\n{}", error.report()));
-            }
-            return Err(format!("physmap: {error}"));
-        }
+/// Runs `command` with `timeout` through the persistent root service.
+fn execute(command: &str, timeout: Duration) -> Result<service::CommandOutput, String> {
+    let seconds = timeout.as_secs().clamp(1, u64::from(service::MAX_TIMEOUT_SECONDS)) as u32;
+    let request = service::exec_request(command, seconds).map_err(|error| error.to_string())?;
+    let path = service::socket_path();
+    let mut stream =
+        UnixStream::connect(&path).map_err(|error| format!("the root service is not available at {}: {error}", path.display()))?;
+    stream.set_read_timeout(Some(timeout + Duration::from_secs(5))).map_err(|error| error.to_string())?;
+    stream.set_write_timeout(Some(CONNECT_TIMEOUT)).map_err(|error| error.to_string())?;
+    stream.write_all(&request).map_err(|error| error.to_string())?;
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    reader.read_line(&mut line).map_err(|error| error.to_string())?;
+    let line = line.trim_end_matches(['\r', '\n']);
+    if let Ok(length) = service::parse_error_line(line) {
+        let mut message = vec![0u8; length];
+        reader.read_exact(&mut message).map_err(|error| error.to_string())?;
+        return Err(format!("root service: {}", String::from_utf8_lossy(&message)));
     }
-    if let Err(error) = set_smack_label("User") {
-        append_log(data_dir, &format!("warning: cannot set the Smack label to User: {error}"));
-    }
-    let command = host.switch_command(package_root, data_dir, spec_path);
-    let (stdout, stderr, code) = run_local_switch(data_dir, token, &command)?;
-    if code != 0 {
-        return Err(format!("the switch exited with code {code}: {}", stderr.trim()));
-    }
-    verify_confirmation(&stdout, &stderr, token, expected)
-}
-
-fn set_smack_label(label: &str) -> io::Result<()> {
-    let mut file = OpenOptions::new().write(true).open("/proc/self/attr/current")?;
-    file.write_all(label.as_bytes())
-}
-
-fn run_local_switch(data_dir: &Path, token: &str, command: &str) -> Result<(String, String, i32), String> {
-    let stdout_path = data_dir.join(format!(".tizenforge-switch-{token}.out"));
-    let stderr_path = data_dir.join(format!(".tizenforge-switch-{token}.err"));
-    let result = (|| -> Result<(String, String, i32), String> {
-        let stdout_file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&stdout_path)
-            .map_err(|error| format!("cannot make the switch output file: {error}"))?;
-        let stderr_file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&stderr_path)
-            .map_err(|error| format!("cannot make the switch error file: {error}"))?;
-        let mut builder = Command::new("/bin/sh");
-        builder
-            .arg("-c")
-            .arg(command)
-            .stdin(Stdio::null())
-            .stdout(Stdio::from(stdout_file))
-            .stderr(Stdio::from(stderr_file))
-            .process_group(0);
-        let mut child = builder.spawn().map_err(|error| format!("cannot start the switch: {error}"))?;
-        let deadline = Instant::now() + SWITCH_TIMEOUT;
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) => {
-                    if Instant::now() >= deadline {
-                        kill_switch(&mut child);
-                        return Err("the switch did not finish in time".to_string());
-                    }
-                    std::thread::sleep(Duration::from_millis(50));
-                }
-                Err(error) => {
-                    kill_switch(&mut child);
-                    return Err(format!("cannot wait for the switch: {error}"));
-                }
-            }
-        };
-        let stdout = fs::read_to_string(&stdout_path).unwrap_or_default();
-        let stderr = fs::read_to_string(&stderr_path).unwrap_or_default();
-        let code = status.code().unwrap_or(1);
-        Ok((stdout, stderr, code))
-    })();
-    let _ = fs::remove_file(&stdout_path);
-    let _ = fs::remove_file(&stderr_path);
-    result
-}
-
-fn kill_switch(child: &mut Child) {
-    let pid = child.id() as i32;
-    // SAFETY: the switch shell is in its own process group with the child pid as the group id.
-    unsafe {
-        libc::kill(-pid, libc::SIGKILL);
-        libc::kill(pid, libc::SIGKILL);
-    }
-    let _ = child.wait();
-}
-
-fn switch_with_root_shell(
-    host: &DotnetHost,
-    package_root: &Path,
-    data_dir: &Path,
-    spec_path: &Path,
-    token: &str,
-    expected: &Identity,
-) -> Result<i32, String> {
-    let loopback = connect_restoring(&|message| append_log(data_dir, message))?;
-    let shell_result = RootShell::start(loopback.sdb());
-    let close_result = loopback.close();
-    if let Err(error) = close_result {
-        append_log(data_dir, &format!("warning: cannot restore the vconf key: {error}"));
-    }
-    let mut shell = shell_result.map_err(|error| format!("root shell: {error}"))?;
-    let command = host.switch_command(package_root, data_dir, spec_path);
-    let output = shell.run_with_timeout(&command, SWITCH_TIMEOUT);
-    if let Err(error) = shell.stop() {
-        append_log(data_dir, &format!("warning: cannot stop the root shell: {error}"));
-    }
-    let output = output.map_err(|error| format!("root command: {error}"))?;
-    let stdout = output.stdout_text();
-    let stderr = output.stderr_text();
-    if output.exit_code != 0 {
-        return Err(format!("the switch exited with code {}: {}", output.exit_code, stderr.trim()));
-    }
-    verify_confirmation(&stdout, &stderr, token, expected)
+    let header = service::parse_exec_reply_line(line).map_err(|error| error.to_string())?;
+    let mut stdout = vec![0u8; header.stdout_len as usize];
+    reader.read_exact(&mut stdout).map_err(|error| error.to_string())?;
+    let mut stderr = vec![0u8; header.stderr_len as usize];
+    reader.read_exact(&mut stderr).map_err(|error| error.to_string())?;
+    Ok(service::CommandOutput { exit_code: header.code, timed_out: header.flags & service::FLAG_TIMED_OUT != 0, stdout, stderr })
 }
 
 fn verify_confirmation(stdout: &str, stderr: &str, token: &str, expected: &Identity) -> Result<i32, String> {
