@@ -176,8 +176,11 @@ runCommand "tizenforge-native-app-test" { nativeBuildInputs = [ unzip ]; } ''
   unzip -l ${twoApps "${loader}/libtfloader.so"}/org.example.test.tpk > two.txt
   [ "$(awk '$4 ~ /\.dll$/ {print $4}' two.txt)" = bin/TizenForge.Loader.dll ]
   unzip -p ${twoApps "${loader}/libtfloader.so"}/org.example.test.tpk tizen-manifest.xml > two.xml
-  [ "$(grep -cF 'exec="TizenForge.Loader.dll"' two.xml)" = 2 ]
-  [ "$(grep -cF 'key="tizenforge.loader.library" value="libtfloader.so"' two.xml)" = 2 ]
+  [ "$(grep -cF 'exec="TizenForge.Loader.dll"' two.xml)" = 3 ]
+  [ "$(grep -cF 'key="tizenforge.loader.library" value="libtfloader.so"' two.xml)" = 3 ]
+  grep -m 1 -F '<ui-application' two.xml | grep -qF 'appid="org.example.test.first"'
+  ! grep -qF 'org.example.test.first' main.xml
+  ! grep -qF 'org.example.test.first' boot.xml
   grep -qF 'res/app/libtfloader.so: the package has two different files with this name' \
     ${testers.testBuildFailure (twoApps "${otherLibrary}/libtfloader.so")}/testBuildFailure.log
   for file in res/app/libtfloader.so res/app/real/file res/app/link/file; do

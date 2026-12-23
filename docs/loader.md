@@ -16,7 +16,7 @@ The host also starts a library from a root shell with `--library` or `--appid`, 
 
 ## More apps in one package
 
-A package can contain more apps through `extraApps`. The manifest lists them before the main app. The Samsung app manager on the S90C redirected a launch of the first app in the manifest to another app of the package. With the main app last, each app ID starts its own app.
+A package can contain more apps through `extraApps`. The manifest lists them before the main app. For a launch of the first UI app of a package, the TV starts the last one, so `nativeApp` adds a hidden first UI app to a package with more than one, see [More apps and files](packaging.md#more-apps-and-files).
 
 ## Privilege context
 

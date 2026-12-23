@@ -100,6 +100,8 @@ A service with `onBoot = true` also gets `http://tizenforge.github.io/metadata/o
 
 `extraApps` is a list of more apps in the same package. Each app has `appId`, `name` and `library`, the path of its library. It can also have `shared`, `service`, `onBoot`, `autoRestart`, `nodisplay`, `taskmanage`, `splashScreen`, `context` and `metadata`, with the same meanings and defaults as for the main app. With `shared = true`, the package does not add `library`. Then `library` is the name of a library that another app of the package already adds, for example `libtizenforge_firewall_ui.so`, or a path on the TV. The `icon` of an extra app is a file name in `shared/res`, and the package does not add the file. The `context` of an extra app is the text of the manifest, for example `exact:uid=…`, and `nativeApp` does not check it.
 
+A package with more than one UI app also gets the hidden UI app `<package>.first`. The app database of Samsung has one row for each package. For a launch of the first UI app, the TV starts the last UI app of the package, so nothing must start `<package>.first`. The TV puts the UI apps before the services, so a service as the first entry does not help.
+
 `extraFiles` is a list of `{ source, target }`. The package contains each `source`, a file or a folder, at the path `target`, for example `res/app/fonts`.
 
 ### Licenses

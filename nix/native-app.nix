@@ -162,7 +162,18 @@ let
   # A shared library stays in the package that provides it, so the app loads it by its path on the TV.
   runName = app: if app.shared then app.library else fileName app.library;
   entryName = "TizenForge.Loader.dll";
-  # The Samsung app manager can redirect a launch of the first app in the manifest to another app of the package.
+  # The app database of Samsung has one row for a package, with the first UI app and the last UI app. A launch of the
+  # first one starts the last one. So a package with more UI apps gets a hidden first one, which nothing starts.
+  uiApps = lib.filter (app: !app.service) (otherApps ++ [ mainApp ]);
+  redirected = lib.optional (lib.length uiApps > 1) (
+    lib.last uiApps
+    // {
+      appId = "${packageId}.first";
+      nodisplay = true;
+      splashScreen = false;
+      taskmanage = false;
+    }
+  );
   apps = map (
     app:
     app
@@ -170,7 +181,7 @@ let
       exec = entryName;
       libraryName = runName app;
     }
-  ) (otherApps ++ [ mainApp ]);
+  ) (redirected ++ otherApps ++ [ mainApp ]);
 
   contextText =
     if lib.isString context then
