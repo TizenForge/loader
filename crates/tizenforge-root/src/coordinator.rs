@@ -8,7 +8,7 @@ use crate::switch::CONFIRM_PREFIX;
 use rand_core::{OsRng, RngCore};
 use std::env;
 use std::fs::{self, OpenOptions};
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
@@ -97,21 +97,7 @@ fn execute(command: &str, timeout: Duration) -> Result<service::CommandOutput, S
     stream.set_read_timeout(Some(timeout + Duration::from_secs(5))).map_err(|error| error.to_string())?;
     stream.set_write_timeout(Some(CONNECT_TIMEOUT)).map_err(|error| error.to_string())?;
     stream.write_all(&request).map_err(|error| error.to_string())?;
-    let mut reader = BufReader::new(stream);
-    let mut line = String::new();
-    reader.read_line(&mut line).map_err(|error| error.to_string())?;
-    let line = line.trim_end_matches(['\r', '\n']);
-    if let Ok(length) = service::parse_error_line(line) {
-        let mut message = vec![0u8; length];
-        reader.read_exact(&mut message).map_err(|error| error.to_string())?;
-        return Err(format!("root service: {}", String::from_utf8_lossy(&message)));
-    }
-    let header = service::parse_exec_reply_line(line).map_err(|error| error.to_string())?;
-    let mut stdout = vec![0u8; header.stdout_len as usize];
-    reader.read_exact(&mut stdout).map_err(|error| error.to_string())?;
-    let mut stderr = vec![0u8; header.stderr_len as usize];
-    reader.read_exact(&mut stderr).map_err(|error| error.to_string())?;
-    Ok(service::CommandOutput { exit_code: header.code, timed_out: header.flags & service::FLAG_TIMED_OUT != 0, stdout, stderr })
+    service::read_exec_reply(&mut stream).map_err(|error| error.to_string())
 }
 
 fn verify_confirmation(stdout: &str, stderr: &str, token: &str, expected: &Identity) -> Result<i32, String> {

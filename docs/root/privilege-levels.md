@@ -6,7 +6,7 @@ The three contexts are:
 
 - A regular Tizen app process. The app framework runs the process as the `owner` user (uid 5001) with Smack label `User::Pkg::<package>` and no capabilities.
 - The SDB SDK shell. Arbitrary commands over SDB use the appinstall injection, and the command runs as the `sdk` user. This route needs no root session.
-- The SDB root shell. `tizenforge exec` sends commands to the on-demand root session daemon, which runs in the root context.
+- The SDB root shell. Root commands and file operations use SSH (Root) on port 22; the loader talks to the persistent TFR1 root service over its Unix socket for context switches.
 
 The restricted `shell:` service and the services `appcmd:` and `vd_appinstall` are fixed handlers of `sdbd`. They are not a general command shell and are not part of these measurements.
 
@@ -156,4 +156,4 @@ tizenforge exec 'id; cat /proc/self/attr/current; grep -E "^(Uid|Gid|Cap|NoNewPr
 
 Read the Smack state with `cat /sys/fs/smackfs/onlycap`, `cat /sys/fs/smackfs/ambient`, `cat /sys/fs/smackfs/ptrace` and `cat /sys/fs/smackfs/relabel-self`.
 
-The context probe of the .NET host is a headless service app with `context` set to `owner`, `sdk`, `root` or an exact attribute set. Its app library writes `/proc/self/status` and `/proc/self/attr/current` to the app data folder. The Vetro coexistence test starts a detached process that listens on `26201`, `26202` and `8099`, keeps a live process in `archive-root-<hex>`, sets `db/sdk/develop/ip` to `127.0.0.1`, and holds an SDB CNXN connection for 2.5 s while the app starts.
+The context probe of the .NET host is a headless service app with `context` set to `owner`, `sdk`, `root` or an exact attribute set. Its app library writes `/proc/self/status` and `/proc/self/attr/current` to the app data folder. The Vetro coexistence test starts a detached process that listens on `26201`, `26202` and `8099` and sets `db/sdk/develop/ip` to `127.0.0.1`.

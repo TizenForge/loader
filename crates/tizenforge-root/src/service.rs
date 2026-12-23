@@ -1,9 +1,10 @@
 //! Client of the persistent TizenForge root service on the TV.
 //!
 //! This is a copy of the part of `tizenforge-root-core::service` that the loader needs.
-//! The root service listens on a Unix socket and accepts `EXEC` requests.
+//! The root service listens on a Unix socket and accepts TFR1 `EXEC` requests.
 
 use std::fmt;
+use std::io::{self, Read};
 use std::path::PathBuf;
 
 /// The protocol version that the service reports in `PONG`.
@@ -18,10 +19,23 @@ pub const MAX_COMMAND_LEN: usize = 65_536;
 pub const MIN_TIMEOUT_SECONDS: u32 = 1;
 /// The maximum command timeout in seconds.
 pub const MAX_TIMEOUT_SECONDS: u32 = 300;
-/// The maximum bytes of one captured output stream.
-pub const EXEC_CAP: usize = 1_048_576;
+/// The maximum payload bytes of one output frame.
+pub const MAX_FRAME_LEN: usize = 1_048_576;
+/// The maximum bytes of an error message.
+pub const MAX_ERROR_LEN: usize = 4096;
 /// The flag bit that says the command timed out.
 pub const FLAG_TIMED_OUT: u32 = 1;
+/// The flag bit that says a descendant held the output pipes.
+pub const FLAG_DRAIN_TIMEOUT: u32 = 2;
+
+const OP_EXEC: [u8; 4] = *b"EXEC";
+const TAG_STDOUT: [u8; 4] = *b"SOUT";
+const TAG_STDERR: [u8; 4] = *b"SERR";
+const TAG_EXIT: [u8; 4] = *b"EXIT";
+const TAG_ERROR: [u8; 4] = *b"ERR1";
+const EXEC_REQUEST_HEADER_BYTES: usize = 12;
+const FRAME_HEADER_BYTES: usize = 8;
+const EXIT_PAYLOAD_BYTES: usize = 12;
 
 /// The socket path of the root service.
 pub fn socket_path() -> PathBuf {
@@ -68,61 +82,65 @@ pub fn exec_request(command: &str, timeout_seconds: u32) -> Result<Vec<u8>> {
     if command.len() > MAX_COMMAND_LEN {
         return Err(invalid_data("the command is too long"));
     }
+    if command.as_bytes().contains(&0) {
+        return Err(invalid_data("the command contains NUL"));
+    }
     if !(MIN_TIMEOUT_SECONDS..=MAX_TIMEOUT_SECONDS).contains(&timeout_seconds) {
         return Err(invalid_data("the timeout is out of range"));
     }
-    let mut request = format!("EXEC {timeout_seconds} {}\n", command.len()).into_bytes();
+    let mut request = Vec::with_capacity(EXEC_REQUEST_HEADER_BYTES + command.len());
+    request.extend_from_slice(&OP_EXEC);
+    request.extend_from_slice(&timeout_seconds.to_le_bytes());
+    request.extend_from_slice(&(command.len() as u32).to_le_bytes());
     request.extend_from_slice(command.as_bytes());
     Ok(request)
 }
 
-/// A parsed `TSR2` line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ExecReplyHeader {
-    /// The command exit code.
-    pub code: i32,
-    /// The standard output byte length.
-    pub stdout_len: u32,
-    /// The standard error byte length.
-    pub stderr_len: u32,
-    /// The result flags.
-    pub flags: u32,
-    /// The user ID of the service.
-    pub uid: u32,
-}
-
-/// Parses a `TSR2` header line without its trailing newline.
-pub fn parse_exec_reply_line(line: &str) -> Result<ExecReplyHeader> {
-    let fields: Vec<&str> = line.split_whitespace().collect();
-    match fields.as_slice() {
-        ["TSR2", code, stdout_len, stderr_len, flags, uid] => {
-            let code = code.parse::<i32>().map_err(|_| invalid_data("invalid exit code"))?;
-            let stdout_len = stdout_len.parse::<u32>().map_err(|_| invalid_data("invalid stdout length"))?;
-            let stderr_len = stderr_len.parse::<u32>().map_err(|_| invalid_data("invalid stderr length"))?;
-            let flags = flags.parse::<u32>().map_err(|_| invalid_data("invalid flags"))?;
-            let uid = uid.parse::<u32>().map_err(|_| invalid_data("invalid uid"))?;
-            if stdout_len as usize > EXEC_CAP || stderr_len as usize > EXEC_CAP {
-                return Err(invalid_data("the output length is over the limit"));
-            }
-            Ok(ExecReplyHeader { code, stdout_len, stderr_len, flags, uid })
+/// Reads an `EXEC` reply stream until its `EXIT` frame.
+pub fn read_exec_reply(reader: &mut impl Read) -> Result<CommandOutput> {
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    loop {
+        let mut header = [0u8; FRAME_HEADER_BYTES];
+        read_exact(reader, &mut header)?;
+        let tag: [u8; 4] = header[..4].try_into().expect("four-byte slice");
+        let length = u32::from_le_bytes(header[4..8].try_into().expect("four-byte slice")) as usize;
+        let payload_max = match tag {
+            TAG_ERROR => MAX_ERROR_LEN,
+            TAG_STDOUT | TAG_STDERR => MAX_FRAME_LEN,
+            TAG_EXIT => EXIT_PAYLOAD_BYTES,
+            _ => return Err(invalid_data("unknown reply frame")),
+        };
+        if length > payload_max {
+            return Err(invalid_data("the reply frame is too large"));
         }
-        _ => Err(invalid_data("invalid exec reply")),
+        if tag == TAG_EXIT && length != EXIT_PAYLOAD_BYTES {
+            return Err(invalid_data("invalid exit frame length"));
+        }
+        let mut payload = vec![0u8; length];
+        read_exact(reader, &mut payload)?;
+        match tag {
+            TAG_STDOUT => stdout.extend_from_slice(&payload),
+            TAG_STDERR => stderr.extend_from_slice(&payload),
+            TAG_EXIT => {
+                let code = i32::from_le_bytes(payload[..4].try_into().expect("four-byte slice"));
+                let flags = u32::from_le_bytes(payload[4..8].try_into().expect("four-byte slice"));
+                return Ok(CommandOutput { exit_code: code, timed_out: flags & FLAG_TIMED_OUT != 0, stdout, stderr });
+            }
+            TAG_ERROR => return Err(Error(String::from_utf8_lossy(&payload).into_owned())),
+            _ => unreachable!("the tag was checked above"),
+        }
     }
 }
 
-/// Parses an `ERR` line and gives the message byte length that follows.
-pub fn parse_error_line(line: &str) -> Result<usize> {
-    let fields: Vec<&str> = line.split_whitespace().collect();
-    match fields.as_slice() {
-        ["ERR", length] => {
-            let length = length.parse::<u32>().map_err(|_| invalid_data("invalid error length"))? as usize;
-            if length > 4096 {
-                return Err(invalid_data("the error message is too long"));
-            }
-            Ok(length)
+fn read_exact(reader: &mut impl Read, buffer: &mut [u8]) -> Result<()> {
+    reader.read_exact(buffer).map_err(|error| {
+        if error.kind() == io::ErrorKind::UnexpectedEof {
+            invalid_data("the root service closed the connection")
+        } else {
+            invalid_data(error.to_string())
         }
-        _ => Err(invalid_data("invalid error reply")),
-    }
+    })
 }
 
 #[cfg(test)]
@@ -132,18 +150,33 @@ mod tests {
     #[test]
     fn the_exec_request_matches_the_service_protocol() {
         let request = exec_request("id -u", 5).unwrap();
-        assert_eq!(&request[..11], b"EXEC 5 5\nid");
+        assert_eq!(&request[..4], b"EXEC");
+        assert_eq!(u32::from_le_bytes(request[4..8].try_into().unwrap()), 5);
+        assert_eq!(u32::from_le_bytes(request[8..12].try_into().unwrap()), 5);
+        assert_eq!(&request[12..], b"id -u");
         assert!(exec_request("", 5).is_err());
+        assert!(exec_request("id\0", 5).is_err());
         assert!(exec_request("id", 0).is_err());
         assert!(exec_request("id", 301).is_err());
-        assert_eq!(parse_error_line("ERR 6").unwrap(), 6);
-        assert!(parse_error_line("ERR 5000").is_err());
-        let line = "TSR2 7 3 2 1 0";
-        assert_eq!(
-            parse_exec_reply_line(line).unwrap(),
-            ExecReplyHeader { code: 7, stdout_len: 3, stderr_len: 2, flags: FLAG_TIMED_OUT, uid: 0 }
-        );
-        assert!(parse_exec_reply_line("TSR2 0 1048577 0 0 0").is_err());
+    }
+
+    #[test]
+    fn exec_frames_are_parsed() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"SOUT");
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(b"out");
+        bytes.extend_from_slice(b"SERR");
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(b"err");
+        bytes.extend_from_slice(b"EXIT");
+        bytes.extend_from_slice(&12u32.to_le_bytes());
+        bytes.extend_from_slice(&7i32.to_le_bytes());
+        bytes.extend_from_slice(&FLAG_TIMED_OUT.to_le_bytes());
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        let output = read_exec_reply(&mut bytes.as_slice()).unwrap();
+        assert_eq!(output, CommandOutput { exit_code: 7, timed_out: true, stdout: b"out".to_vec(), stderr: b"err".to_vec() });
         assert_eq!(SERVICE_VERSION, 1);
+        assert_eq!(FLAG_DRAIN_TIMEOUT, 2);
     }
 }
