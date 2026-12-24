@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <elf.h>
 #include <fcntl.h>
+#include <glob.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,6 +33,18 @@ int mprotect(void *address, size_t size, int prot) {
             fclose(maps);
     }
     return syscall(SYS_mprotect, address, size, prot);
+}
+
+// Moves the folder of the USB drives to the folder of the variable USB.
+int glob(const char *pattern, int flags, int (*on_error)(const char *, int), glob_t *out) {
+    char path[512];
+    const char *usb = getenv("USB");
+    int (*next)(const char *, int, int (*)(const char *, int), glob_t *) = dlsym(RTLD_NEXT, "glob");
+    if (usb && !strncmp(pattern, "/opt/media/", 11)) {
+        snprintf(path, sizeof path, "%s/%s", usb, pattern + 11);
+        pattern = path;
+    }
+    return next(pattern, flags, on_error, out);
 }
 
 int main(int argc, char **argv) {

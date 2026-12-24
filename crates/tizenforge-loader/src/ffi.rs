@@ -40,6 +40,7 @@ pub const O_RDONLY: c_int = 0;
 pub const O_WRONLY: c_int = 0o1;
 pub const O_CREAT: c_int = 0o100;
 pub const O_TRUNC: c_int = 0o1000;
+pub const O_APPEND: c_int = 0o2000;
 pub const O_CLOEXEC: c_int = 0o2000000;
 pub const SEEK_END: c_int = 2;
 pub const PROT_READ: c_int = 1;
@@ -88,6 +89,12 @@ extern "C" {
     pub fn execvpe(file: *const c_char, argv: Argv, envp: Argv) -> c_int;
     pub fn posix_spawn(pid: *mut c_int, path: *const c_char, actions: *const c_void, attr: Ptr, argv: Argv, envp: Argv) -> c_int;
     pub fn posix_spawnp(pid: *mut c_int, file: *const c_char, actions: *const c_void, attr: Ptr, argv: Argv, envp: Argv) -> c_int;
+    pub fn posix_spawn_file_actions_init(actions: Ptr) -> c_int;
+    pub fn posix_spawn_file_actions_addopen(actions: Ptr, fd: c_int, path: *const c_char, flags: c_int, mode: u32) -> c_int;
+    pub fn posix_spawn_file_actions_destroy(actions: Ptr) -> c_int;
+    pub fn posix_spawnattr_init(attr: Ptr) -> c_int;
+    pub fn posix_spawnattr_setflags(attr: Ptr, flags: i16) -> c_int;
+    pub fn posix_spawnattr_destroy(attr: Ptr) -> c_int;
     pub fn posix_spawnattr_getflags(attr: Ptr, flags: *mut i16) -> c_int;
     pub fn posix_spawnattr_getpgroup(attr: Ptr, group: *mut c_int) -> c_int;
     pub fn posix_spawnattr_getsigdefault(attr: Ptr, set: Ptr) -> c_int;
@@ -132,6 +139,13 @@ extern "C" {
     pub fn write(fd: c_int, buf: *const c_void, len: usize) -> isize;
     pub fn access(path: *const c_char, mode: c_int) -> c_int;
     pub fn rename(old: *const c_char, new: *const c_char) -> c_int;
+    pub fn glob(
+        pattern: *const c_char,
+        flags: c_int,
+        on_error: Option<unsafe extern "C" fn(*const c_char, c_int) -> c_int>,
+        out: Ptr,
+    ) -> c_int;
+    pub fn globfree(list: Ptr);
     pub fn getpid() -> c_int;
     pub fn clock_gettime(clock: c_int, ts: *mut Timespec) -> c_int;
     pub fn mmap(addr: Ptr, len: usize, prot: c_int, flags: c_int, fd: c_int, offset: c_long) -> Ptr;

@@ -195,9 +195,14 @@ runCommand "tizenforge-loader-test"
     ends() { [ $status = $1 ] || { echo "the exit status is $status, not $1"; exit 1; }; }
 
     library=libnegative.so
+    mkdir -p usb/USBDriveA1/tizenforge-logs
+    export USB=$PWD/usb
     run $PWD/negative
     ends 253
     has '^text on stderr$'
+    for i in $(seq 100); do grep -q '^text on stderr$' usb/USBDriveA1/tizenforge-logs/root.log && break; sleep 0.1; done
+    cmp "$folder/host.log" <(sed '/^==> /d; /^$/d' usb/USBDriveA1/tizenforge-logs/root.log)
+    unset USB
     run $PWD/other_start -E START=0
     ends 1
     has 'TizenForge.Loader has interface 0, the loader has ${start}$'

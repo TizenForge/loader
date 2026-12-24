@@ -14,6 +14,8 @@ Tizen starts the host with the app ID in `AUL_APPID`. The host reads the manifes
 
 The host also starts a library from a root shell with `--library` or `--appid`, and with `--base-dir`, `--data-dir`, `--context` and arguments after `--`.
 
+When a USB drive has the folder `tizenforge-logs` at the start of an app, the loader starts `tail`, which copies the logs of the app to `tizenforge-logs/<package>.log` on the drive while the app runs. The logs are `host.log`, `<package>.log` and `art.log` in the data folder. Each start adds to the file. A person can thus read the logs of a TV without root. The app needs the privilege `externalstorage`.
+
 A check without root cannot read `host.log`. For such a check, the metadata key `tizenforge.loader.trace` gives the path of a request file in the SDK staging folder. The first line of that file is a token of 32 hexadecimal digits. The host then writes an empty file `<request without suffix>.<token>.step.<step>` for each start step. The steps are `dotnet`, `mapped`, `log`, `error` and `ended`.
 
 ## More apps in one package

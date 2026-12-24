@@ -25,6 +25,7 @@ mod lock;
 mod memory;
 mod relocate;
 mod runtime;
+mod usb_log;
 
 use alloc::format;
 use alloc::string::String;
@@ -65,6 +66,7 @@ pub unsafe extern "C" fn tizenforge_start(
 fn start(abi: u32, base: usize, argc: c_int, argv: Argv, root: &str, data_dir: &str, library: &str) -> c_int {
     log::open(&fs::join(data_dir, "host.log"));
     log!("host: start package={} library={library} loader at 0x{base:x}", fs::file_name(root));
+    usb_log::follow(data_dir, fs::file_name(root));
     if abi != api::START {
         log!("host: TizenForge.Loader has interface {abi}, the loader has {}", api::START);
         return 1;
