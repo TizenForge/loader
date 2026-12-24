@@ -54,8 +54,9 @@ impl File {
         let prot = ffi::PROT_READ | ffi::PROT_WRITE;
         let flags = ffi::MAP_PRIVATE | ffi::MAP_FIXED;
         let map = unsafe { ffi::mmap(address as Ptr, len, prot, flags, self.fd, offset as c_long) };
+        // The caller reserved the pages, so a file that the TV does not map can be read into them.
         if map == ffi::MAP_FAILED {
-            return Err(format!("cannot map {} at {offset}", self.path));
+            return self.read_at(offset, address, len.min(self.size()?.saturating_sub(offset)));
         }
         Ok(())
     }

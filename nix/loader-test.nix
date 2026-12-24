@@ -31,7 +31,7 @@ runCommand "tizenforge-loader-test"
     work=$PWD
     app=$work/root/res/app
     tv=$work/tv
-    mkdir -p "$app" "$tv" data $out
+    mkdir -p "$app" "$tv" data refused/data $out
     cc() { ${stdenv.cc.targetPrefix}cc -O1 -fPIC -Wno-unused-result "$@"; }
     lib() { out_file=$1; shift; cc -shared -Wl,-soname,"$(basename "$out_file")" "$@" -o "$out_file"; }
     cd $src/fixtures
@@ -161,7 +161,12 @@ runCommand "tizenforge-loader-test"
 
     cd $work
     # The loader takes _Unwind_Resume from the process, which has libgcc_s on the TV because of .NET.
-    cc -DSTART=${start} $src/host.c -o host -Wl,--no-as-needed -lgcc_s
+    cc -DSTART=${start} $src/host.c -o host -rdynamic -Wl,--no-as-needed -lgcc_s
+
+    # A TV that refuses the executable mapping of an unsigned file. It runs next to the normal test.
+    cp -r root refused/root
+    timeout 300 qemu-arm -E UEP=1 -E LD_LIBRARY_PATH=$tv -E TV=$tv ./host ${loader}/libtfloader.so $PWD/refused/root $PWD/refused/data libmain.so > refused/result 2>&1 &
+    refused=$!
 
     status=0
     timeout 300 qemu-arm -E LD_LIBRARY_PATH=$tv -E TV=$tv ./host ${loader}/libtfloader.so $PWD/root $PWD/data libmain.so 2>&1 | tee $out/result || status=$?
@@ -169,6 +174,11 @@ runCommand "tizenforge-loader-test"
     cp data/host.log $out/
     if [ $status != 0 ] || ! grep -qx '0 failures' $out/result; then
       cat data/host.log
+      exit 1
+    fi
+    if ! wait $refused || ! grep -qx '0 failures' refused/result || ! grep -q 'libmain.so runs from a copy' refused/data/host.log; then
+      cat refused/result refused/data/host.log
+      echo 'the run with refused file mappings failed'
       exit 1
     fi
     if grep 'dlsym ' data/host.log; then echo 'a failed dlsym is in host.log'; exit 1; fi

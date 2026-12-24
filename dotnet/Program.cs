@@ -15,6 +15,7 @@ static class Program
         "       TizenForge.Loader (started by Tizen, reads AUL_APPID)";
     const string LibraryKey = "tizenforge.loader.library";
     const string ContextKey = "tizenforge.loader.context";
+    const string TraceKey = "tizenforge.loader.trace";
     const string AppLibraryVariable = "TIZENFORGE_LOADER_APP_LIBRARY";
     const string ContextVariable = "TIZENFORGE_LOADER_CONTEXT";
     const string AppliedVariable = "TIZENFORGE_LOADER_APPLIED";
@@ -67,10 +68,53 @@ static class Program
         string library = LookupMetadata(manifest, appId, LibraryKey);
         if (library == null)
             return Error("the manifest has no library for app " + appId);
+        StartTrace(LookupMetadata(manifest, appId, TraceKey));
         string context = LookupMetadata(manifest, appId, ContextKey);
         if (string.IsNullOrEmpty(context) || context == "owner")
             return TizenForge.Loader.Run(library);
         return RunEscalation(library, context, null, null, null);
+    }
+
+    // A PC without root cannot read host.log, but it can list the names in the SDK staging folder. The request file has
+    // the token of the check in its first line, and each step becomes an empty file <request without suffix>.<token>.step.<step>.
+    static void StartTrace(string request)
+    {
+        if (string.IsNullOrEmpty(request))
+            return;
+        try
+        {
+            string token;
+            using (var reader = new StreamReader(request))
+                token = (reader.ReadLine() ?? "").Trim();
+            if (token.Length != 32)
+                return;
+            foreach (char c in token)
+                if (!(c >= '0' && c <= '9' || c >= 'a' && c <= 'f'))
+                    return;
+            string prefix = Path.ChangeExtension(request, null) + "." + token + ".step.";
+            TizenForge.Loader.Step = step =>
+            {
+                try { File.WriteAllText(prefix + StepName(step), ""); } catch { }
+            };
+            TizenForge.Loader.Step("dotnet");
+        }
+        catch
+        {
+        }
+    }
+
+    static string StepName(string step)
+    {
+        var name = new StringBuilder();
+        foreach (char c in step)
+        {
+            if (name.Length == 120)
+                break;
+            bool safe = c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '.' || c == '-';
+            if (safe || name.Length == 0 || name[name.Length - 1] != '_')
+                name.Append(safe ? c : '_');
+        }
+        return name.ToString();
     }
 
     [DllImport("libc.so.6", SetLastError = true)]

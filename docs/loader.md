@@ -14,6 +14,8 @@ Tizen starts the host with the app ID in `AUL_APPID`. The host reads the manifes
 
 The host also starts a library from a root shell with `--library` or `--appid`, and with `--base-dir`, `--data-dir`, `--context` and arguments after `--`.
 
+A check without root cannot read `host.log`. For such a check, the metadata key `tizenforge.loader.trace` gives the path of a request file in the SDK staging folder. The first line of that file is a token of 32 hexadecimal digits. The host then writes an empty file `<request without suffix>.<token>.step.<step>` for each start step. The steps are `dotnet`, `mapped`, `log`, `error` and `ended`.
+
 ## More apps in one package
 
 A package can contain more apps through `extraApps`. The manifest lists them before the main app. For a launch of the first UI app of a package, the TV starts the last one, so `nativeApp` adds a hidden first UI app to a package with more than one, see [More apps and files](packaging.md#more-apps-and-files).
@@ -34,6 +36,7 @@ Your Rust code can load more native libraries, for example a C library or a game
 - List each library that you use in `DT_NEEDED`. The loader does not search other TV libraries, unless glibc has them in its global scope.
 - Do not change a library file in place while the app runs. The loader maps the code and the constants from the file.
 - The loader maps the code of a library from its file, so the page cache shares the clean code pages between the apps that map the same file. A relocation of the code copies only the page that it changes.
+- If the TV refuses the executable mapping of the file, the loader copies the code into anonymous memory. Then each app process holds its own copy of the code. `host.log` has a line for each library that runs from a copy.
 - The loader refuses a file in which a segment ends after the end of the file.
 - A library for a newer glibc loads if the TV has all its functions. The loader ignores a missing `GLIBC_` version, and `ld.so` does not.
 - Build C and C++ libraries with `tv-cc` and `tv-c++` of `lib.toolchain`. `tv-glibc-check` of `lib.glibcCheck` fails when a library needs a glibc function that the TV does not have.

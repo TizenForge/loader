@@ -62,6 +62,31 @@ static class LoaderTest
         }
     }
 
+    static void Copy(byte[] file)
+    {
+        var args = new object[] { Path.GetFullPath("loader-under-test.so"), null };
+        var bias = (IntPtr)Call("Map", args);
+        Call("CopyAndProtect", bias, 4096, 5);
+        var memory = new byte[4096];
+        Marshal.Copy(bias, memory, 0, memory.Length);
+        Check("a copied page has the bytes of the file", memory.SequenceEqual(file.Take(memory.Length)));
+        Check("a copied page has its protection", Protection((long)bias) == "r-x");
+    }
+
+    static void Trace()
+    {
+        string request = Path.GetFullPath("trace.request"), token = new string('a', 32);
+        File.WriteAllText(request, token + "\nlibc.so.6 getuid\n");
+        CallProgram("StartTrace", new object[] { request });
+        Loader.Step("error.a/b: c");
+        Check("the trace writes the first step", File.Exists(Path.GetFullPath("trace." + token + ".step.dotnet")));
+        Check("the trace writes a safe name", File.Exists(Path.GetFullPath("trace." + token + ".step.error.a_b_c")));
+        Loader.Step = null;
+        File.WriteAllText(request, "../" + token.Substring(3) + "\n");
+        CallProgram("StartTrace", new object[] { request });
+        Check("the trace refuses another token", Loader.Step == null);
+    }
+
     static object CallProgram(string name, object[] args) =>
         typeof(Loader).Assembly.GetType("Program").GetMethod(name, BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, args);
 
@@ -120,6 +145,8 @@ static class LoaderTest
     {
         byte[] file = File.ReadAllBytes(args[0]);
         Map(file);
+        Copy(file);
+        Trace();
         Check("the loader has the same interface version", Loader.Start == int.Parse(args[1]));
         Check("a short file is refused", Refuses(new byte[20]));
         byte[] other = (byte[])file.Clone();

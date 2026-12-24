@@ -130,7 +130,9 @@ impl Pending {
             let size = run.len() * PAGE;
             unsafe {
                 if ffi::mprotect(address as Ptr, size, run[0]) != 0 {
-                    return Err(String::from("mprotect failed"));
+                    let errno = ffi::errno();
+                    copy_and_protect(address, size, run[0])?;
+                    log!("elf: {} runs from a copy, mprotect of the file gave errno {errno}", self.module.file_name);
                 }
                 if run[0] & ffi::PROT_EXEC != 0 {
                     ffi::syscall(ffi::SYS_CACHEFLUSH, address, address + size, 0);
@@ -140,6 +142,21 @@ impl Pending {
         }
         Ok(())
     }
+}
+
+// UEP of a TV before Tizen 7 can refuse the executable mapping of an unsigned file, but it does not check anonymous
+// memory. The copy has the relocations of the pages that it replaces.
+unsafe fn copy_and_protect(address: usize, size: usize, protection: i32) -> Result<(), String> {
+    let content = core::slice::from_raw_parts(address as *const u8, size).to_vec();
+    let flags = ffi::MAP_PRIVATE | ffi::MAP_ANONYMOUS | ffi::MAP_FIXED;
+    if ffi::mmap(address as Ptr, size, ffi::PROT_READ | ffi::PROT_WRITE, flags, -1, 0) == ffi::MAP_FAILED {
+        return Err(format!("mmap of a copy failed with errno {}", ffi::errno()));
+    }
+    ptr::copy_nonoverlapping(content.as_ptr(), address as *mut u8, size);
+    if ffi::mprotect(address as Ptr, size, protection) != 0 {
+        return Err(format!("mprotect of a copy failed with errno {}", ffi::errno()));
+    }
+    Ok(())
 }
 
 fn closed_copy(path: &CStr, size: usize) -> Option<&'static Module> {
@@ -242,7 +259,7 @@ impl Image<'_> {
         if code_start < code_end {
             // A file-backed mapping lets the page cache share the clean code pages between the processes that map
             // the same file. A relocation of the code, which is rare, copies only the touched page. UEP accepts a
-            // private executable mapping of the file on the target firmware.
+            // private executable mapping of the file on Tizen 7, and `protect` copies the code if a TV refuses it.
             let first = page_down(code_start);
             self.file.map_at(page_down(offset + first - vaddr), base + first, page_up(code_end) - first)?;
             add(code_start, code_end, flags);

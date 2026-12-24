@@ -37,6 +37,12 @@ namespace TizenForge
         [DllImport("libdl.so.2")] static extern IntPtr dlopen([MarshalAs(UnmanagedType.LPStr)] string library, int flags);
         [DllImport("libdl.so.2", EntryPoint = "dlsym")] static extern IntPtr Symbol(IntPtr library, [MarshalAs(UnmanagedType.LPStr)] string name);
 
+        /// <summary>Gets the name of each start step that completes, for a check that must find where a start stops.</summary>
+        public static Action<string> Step;
+
+        // The call that the TV refused for the file mapping, or null if the code is a mapping of the file.
+        static string copyReason;
+
         /// <summary>Starts the library of the installed package with the process arguments.</summary>
         public static int Run(string library) => Run(library, "");
 
@@ -104,13 +110,18 @@ namespace TizenForge
                 string[] argv = NativeArguments(arguments ?? new string[0]);
                 IntPtr dlsym = Symbol(dlopen("libdl.so.2", RtldLazy), "dlsym");
                 IntPtr bias = Map(Path.Combine(LoaderDirectory(library, loaderDir), LoaderFile), out IntPtr entry);
+                Step?.Invoke(copyReason == null ? "mapped.file" : "mapped.copy." + copyReason);
                 code = Marshal.GetDelegateForFunctionPointer<StartFn>(entry)(Start, bias, dlsym, argv.Length - 1, argv, root, dataDir, library);
                 if (code < 0)
                     throw new BadImageFormatException(LoaderFile + " cannot relocate itself");
+                if (code != 0 && Step != null)
+                    Step("log." + LastLine(Path.Combine(dataDir, "host.log")));
+                Step?.Invoke("ended." + code);
             }
             catch (Exception e)
             {
                 try { File.AppendAllText(Path.Combine(dataDir, "host.log"), "host: " + e + "\n"); } catch { }
+                try { Step?.Invoke("error." + e.Message); } catch { }
                 code = 1;
             }
             // The runtime shutdown hangs after the app ends, so the host ends the process itself.
@@ -142,8 +153,9 @@ namespace TizenForge
         }
 
         // Maps the read-only and executable PT_LOAD segments from the file, so the page cache shares the loader code
-        // between the app processes. UEP accepts a private executable mapping of the file on the target firmware. The
-        // writable segment keeps a copy in anonymous memory, because a relocation changes it per process.
+        // between the app processes. UEP accepts a private executable mapping of the file on Tizen 7. An older TV can
+        // refuse it, and then the code is a copy in anonymous memory. The writable segment is always such a copy,
+        // because a relocation changes it per process.
         // nix/loader.nix checks that the first segment maps the ELF header at address 0.
         static IntPtr Map(string path, out IntPtr entry)
         {
@@ -181,7 +193,10 @@ namespace TizenForge
                     int length = ((vaddr + filesz + Page - 1) & -Page) - first;
                     IntPtr at = mmap(bias + first, (UIntPtr)(uint)length, ProtRead | ProtWrite, MapPrivate | MapFixed, fd, (IntPtr)(offset & -Page));
                     if (at == new IntPtr(-1))
-                        throw new OutOfMemoryException(LoaderFile + " file mmap failed with errno " + Marshal.GetLastWin32Error());
+                    {
+                        copyReason = "mmap-" + Marshal.GetLastWin32Error();
+                        Marshal.Copy(data, offset, bias + vaddr, filesz);
+                    }
                 }
                 else
                 {
@@ -196,13 +211,35 @@ namespace TizenForge
             {
                 for (end = start + 1; end < pages.Length && pages[end] == pages[start]; end++) { }
                 if (mprotect(bias + start * Page, (UIntPtr)(uint)((end - start) * Page), pages[start]) != 0)
-                    throw new InvalidOperationException("mprotect failed with errno " + Marshal.GetLastWin32Error());
+                {
+                    copyReason = "mprotect-" + Marshal.GetLastWin32Error();
+                    CopyAndProtect(bias + start * Page, (end - start) * Page, pages[start]);
+                }
                 // The kernel stops the flush at a page without access, so each range with code gets its own flush.
                 if ((pages[start] & ProtExec) != 0)
                     syscall(ArmCacheFlush, bias + start * Page, bias + end * Page, 0);
             }
             entry = bias + (int)U32(data, 24);
             return bias;
+        }
+
+        static string LastLine(string path)
+        {
+            string[] lines = File.Exists(path) ? File.ReadAllLines(path) : new string[0];
+            return lines.Length > 0 ? lines[lines.Length - 1] : "";
+        }
+
+        // Replaces a mapping of the file with a copy in anonymous memory, which UEP does not check.
+        static void CopyAndProtect(IntPtr address, int size, int protection)
+        {
+            var content = new byte[size];
+            Marshal.Copy(address, content, 0, size);
+            IntPtr at = mmap(address, (UIntPtr)(uint)size, ProtRead | ProtWrite, MapPrivate | MapAnonymous | MapFixed, -1, IntPtr.Zero);
+            if (at == new IntPtr(-1))
+                throw new OutOfMemoryException("mmap of a copy failed with errno " + Marshal.GetLastWin32Error());
+            Marshal.Copy(content, 0, address, size);
+            if (mprotect(address, (UIntPtr)(uint)size, protection) != 0)
+                throw new InvalidOperationException("mprotect of a copy failed with errno " + Marshal.GetLastWin32Error());
         }
 
         static ushort U16(byte[] data, int offset) => BitConverter.ToUInt16(data, offset);

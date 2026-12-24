@@ -1,15 +1,38 @@
 // Does the work of dotnet/Loader.cs: maps the loader into anonymous memory, protects its pages and calls its ELF entry.
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <errno.h>
 #include <elf.h>
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/mman.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 typedef int (*Start)(unsigned, uintptr_t, void *, int, char **, const char *, const char *, const char *);
+
+// With UEP=1, refuses executable pages of a file, as the UEP of an older TV. The loader finds this function with dlsym.
+int mprotect(void *address, size_t size, int prot) {
+    if ((prot & PROT_EXEC) && getenv("UEP")) {
+        char line[512], path[256];
+        unsigned long start, end;
+        FILE *maps = fopen("/proc/self/maps", "re");
+        while (maps && fgets(line, sizeof line, maps)) {
+            int fields = sscanf(line, "%lx-%lx %*s %*x %*x:%*x %*u %255s", &start, &end, path);
+            if (fields == 3 && path[0] == '/' && start < (uintptr_t)address + size && end > (uintptr_t)address) {
+                fclose(maps);
+                errno = EPERM;
+                return -1;
+            }
+        }
+        if (maps)
+            fclose(maps);
+    }
+    return syscall(SYS_mprotect, address, size, prot);
+}
 
 int main(int argc, char **argv) {
     if (argc != 5) {

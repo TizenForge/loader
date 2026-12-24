@@ -278,9 +278,9 @@ static int file_backed_code(void *addr, const char *name) {
     return result;
 }
 
-// On a host without UEP the loader maps the code from the file, so the pages share through the page cache.
+// The loader maps the code from the file, so the pages share through the page cache. It copies the code if UEP refuses that.
 void shared_code(void) {
     void *library = load("libstd.so");
     CHECK(CALL(library, "arguments") == 5);
-    CHECK(file_backed_code(symbol(library, "arguments"), "libstd.so"));
+    CHECK(file_backed_code(symbol(library, "arguments"), "libstd.so") == !getenv("UEP"));
 }
