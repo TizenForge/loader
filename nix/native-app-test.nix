@@ -188,7 +188,7 @@ runCommand "tizenforge-native-app-test" {
   [ -e ${twoApps "${loader}/libtfloader.so"}/org.example.test.tpk ]
   unzip -l ${withFiles [ ]}/org.example.test.tpk > main.txt
   [ "$(awk '$4 ~ /\.dll$/ {print $4}' main.txt)" = bin/TizenForge.Loader.dll ]
-  ! grep -q ' res/app/libtfroot.so$' main.txt
+  ! grep -q ' res/app/libtfroot.so$' main.txt || exit 1
   for file in LICENSE README.txt THIRD-PARTY.txt rust-std.html; do grep -q " res/licenses/$file$" main.txt; done
   unzip -p ${withFiles [ ]}/org.example.test.tpk res/licenses/README.txt | grep -qF 'tag v0.2.0'
   unzip -p ${licensedApp}/org.example.test.tpk res/licenses/OFL.txt | grep -qx 'font license'
@@ -196,9 +196,9 @@ runCommand "tizenforge-native-app-test" {
   unzip -p ${withFiles [ ]}/org.example.test.tpk tizen-manifest.xml > main.xml
   grep -qF 'appid="org.example.test" exec="TizenForge.Loader.dll" type="dotnet"' main.xml
   grep -qF 'key="tizenforge.loader.library" value="libtfloader.so"' main.xml
-  ! grep -qF 'key="tizenforge.loader.context"' main.xml
+  ! grep -qF 'key="tizenforge.loader.context"' main.xml || exit 1
   grep -qF '<metadata key="http://samsung.com/tv/metadata/use.network" value="false"/>' main.xml
-  ! grep -qF 'metadata/on-boot' main.xml
+  ! grep -qF 'metadata/on-boot' main.xml || exit 1
   unzip -p ${bootApp}/org.example.test.tpk tizen-manifest.xml > boot.xml
   [ "$(grep -c 'key="http://tizenforge.github.io/metadata/on-boot" value="true"' boot.xml)" = 1 ]
   grep -qF 'taskmanage="true" nodisplay="false" splash-screen-display="true"' main.xml
@@ -223,8 +223,8 @@ runCommand "tizenforge-native-app-test" {
   [ "$(grep -cF 'exec="TizenForge.Loader.dll"' two.xml)" = 3 ]
   [ "$(grep -cF 'key="tizenforge.loader.library" value="libtfloader.so"' two.xml)" = 3 ]
   grep -m 1 -F '<ui-application' two.xml | grep -qF 'appid="org.example.test.first"'
-  ! grep -qF 'org.example.test.first' main.xml
-  ! grep -qF 'org.example.test.first' boot.xml
+  ! grep -qF 'org.example.test.first' main.xml || exit 1
+  ! grep -qF 'org.example.test.first' boot.xml || exit 1
   grep -qF 'res/app/libtfloader.so: the package has two different files with this name' \
     ${testers.testBuildFailure (twoApps "${otherLibrary}/libtfloader.so")}/testBuildFailure.log
   for file in res/app/libtfloader.so res/app/real/file res/app/link/file; do
@@ -233,23 +233,23 @@ runCommand "tizenforge-native-app-test" {
   grep -qF 'bin/TizenForge.Loader.dll: the package has two different files with this name' \
     ${testers.testBuildFailure overwritten}/testBuildFailure.log
   unzip -l ${shared}/org.example.test.tpk > shared.txt
-  ! grep -q ' res/app/' shared.txt
+  ! grep -q ' res/app/' shared.txt || exit 1
   [ "$(awk '$4 ~ /\.dll$/ {print $4}' shared.txt)" = bin/TizenForge.Loader.dll ]
   unzip -p ${shared}/org.example.test.tpk tizen-manifest.xml | grep -qF 'key="tizenforge.loader.library" value="/opt/usr/apps/org.example.provider/shared/res/libprovider.so"'
   unzip -l ${tizen3App}/org.example.test.tpk > tizen3.txt
   grep -q ' bin/libtfhost.so$' tizen3.txt
   grep -q ' bin/tfhost$' tizen3.txt
   grep -q ' res/app/libsample_entry.so$' tizen3.txt
-  ! grep -q ' bin/TizenForge.Loader.dll$' tizen3.txt
-  ! grep -q ' libtfloader.so$' tizen3.txt
-  ! grep -q ' res/app/libtfroot.so$' tizen3.txt
+  ! grep -q ' bin/TizenForge.Loader.dll$' tizen3.txt || exit 1
+  ! grep -q ' libtfloader.so$' tizen3.txt || exit 1
+  ! grep -q ' res/app/libtfroot.so$' tizen3.txt || exit 1
   unzip -p ${tizen3App}/org.example.test.tpk tizen-manifest.xml > tizen3.xml
   grep -qF 'api-version="3.0"' tizen3.xml
   grep -qF '<profile name="tv"/>' tizen3.xml
-  ! grep -qF 'tv-samsung' tizen3.xml
+  ! grep -qF 'tv-samsung' tizen3.xml || exit 1
   grep -qF 'appid="org.example.test" exec="libtfhost.so" type="capp"' tizen3.xml
   grep -qF 'key="tizenforge.loader.library" value="libsample_entry.so"' tizen3.xml
-  ! grep -qF 'key="tizenforge.loader.context"' tizen3.xml
+  ! grep -qF 'key="tizenforge.loader.context"' tizen3.xml || exit 1
   unzip -p ${tizen3App}/org.example.test.tpk res/licenses/THIRD-PARTY.txt | grep -q '^base64 '
   unzip -l ${tizen3RootApp}/org.example.test.tpk | grep -q ' res/app/libtfroot.so$'
   unzip -p ${tizen3RootApp}/org.example.test.tpk tizen-manifest.xml | grep -qF 'key="tizenforge.loader.context" value="root"'
@@ -259,8 +259,8 @@ runCommand "tizenforge-native-app-test" {
   unzip -q ${tizen3RootApp}/org.example.test.tpk -d tizen3
   for file in tizen3/bin/libtfhost.so tizen3/bin/tfhost tizen3/res/app/libtfroot.so tizen3/res/app/libsample_entry.so; do
     readelf -h "$file" | grep -q 'soft-float ABI'
-    ! readelf -d "$file" | grep -q 'BIND_NOW'
-    ! readelf -d "$file" | grep -qE 'FLAGS_1.*NOW'
+    ! readelf -d "$file" | grep -q 'BIND_NOW' || exit 1
+    ! readelf -d "$file" | grep -qE 'FLAGS_1.*NOW' || exit 1
     readelf -d "$file" | grep -qE '\(RUNPATH\).*\[\$ORIGIN\]'
   done
   readelf -W --dyn-syms tizen3/bin/libtfhost.so | grep -qE ' main$'

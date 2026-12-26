@@ -52,7 +52,7 @@ runCommand "toolchain-test"
     tv-c++ -O2 -shared cc.cc -o libcc-test.so
     for library in libc-test.so libcc-test.so; do
       readelf -h $library | grep -q 'soft-float ABI'
-      ! readelf -A $library | grep -q Tag_ABI_VFP_args
+      ! readelf -A $library | grep -q Tag_ABI_VFP_args || exit 1
     done
     tv-glibc-check ${toolchain.glibcVersion} libc-test.so libcc-test.so
 
