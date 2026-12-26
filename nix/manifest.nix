@@ -4,6 +4,9 @@
   version,
   apps,
   privileges,
+  appType ? "dotnet",
+  apiVersion ? "4",
+  profile ? "tv-samsung",
 }:
 let
   xml = lib.replaceStrings [ "&" "<" ">" "\"" ] [ "&amp;" "&lt;" "&gt;" "&quot;" ];
@@ -22,7 +25,7 @@ let
           }" nodisplay="${lib.boolToString app.nodisplay}" splash-screen-display="${lib.boolToString app.splashScreen}" launch_mode="single"'';
     in
     [
-      ''<${element} appid="${xml app.appId}" exec="${xml app.exec}" type="dotnet" multiple="false"''
+      ''<${element} appid="${xml app.appId}" exec="${xml app.exec}" type="${xml appType}" multiple="false"''
     ]
     ++ indent 4 [ "${attributes}>" ]
     ++ indent 1 (
@@ -55,9 +58,9 @@ builtins.toFile "tizen-manifest.xml" (
   lib.concatMapStrings (line: line + "\n") (
     [
       ''<?xml version="1.0" encoding="UTF-8"?>''
-      ''<manifest xmlns="http://tizen.org/ns/packages" api-version="4" package="${packageId}" version="${version}">''
+      ''<manifest xmlns="http://tizen.org/ns/packages" api-version="${xml apiVersion}" package="${packageId}" version="${version}">''
     ]
-    ++ indent 1 ([ ''<profile name="tv-samsung"/>'' ] ++ lib.concatMap appLines apps ++ privilegeLines)
+    ++ indent 1 ([ ''<profile name="${xml profile}"/>'' ] ++ lib.concatMap appLines apps ++ privilegeLines)
     ++ [ "</manifest>" ]
   )
 )

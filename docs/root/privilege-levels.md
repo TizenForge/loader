@@ -115,9 +115,25 @@ The `priv_*` groups are Tizen privilege groups. Tizen maps manifest privileges t
 
 The missing groups do not block the kernel permission checks of the root shell. `CAP_SETGID` lets it call `setgroups` and add any group from `/etc/group` before it starts a tool. A Tizen daemon that checks the caller app ID or signature through Cynara or the security manager can still refuse a root process without an app identity.
 
-## Contexts of the .NET host
+## Contexts of the host
 
-The `tizenforge-root` escalation library asks the persistent TizenForge Root service to start the app library in a new process with these identities. The owner launch path stays unchanged and loads the app library directly.
+The `tizenforge-root` escalation library asks the persistent TizenForge Root service to start the app library in a new process with these identities. The owner launch path stays unchanged and loads the app library directly. On Tizen 4 and newer, the .NET host runs the library. On Tizen 3, the native host `bin/tfhost` runs it.
+
+### Kernel 4.1 of Tizen 3
+
+The measurements in this section use kernel 4.1.10 and glibc 2.20. `/proc/<pid>/status` has no `CapAmb` line and no `NoNewPrivs` line. The kernel has no `PR_CAP_AMBIENT`, which Linux added in version 4.3. It has `PR_GET_NO_NEW_PRIVS` and `PR_SET_NO_NEW_PRIVS`. It has no `pidfd_open`, which Linux added in version 5.3, so the coordinator and the watchdog poll `/proc/<pid>/stat`.
+
+The switch detects the kernel with `PR_CAP_AMBIENT` and `PR_CAP_AMBIENT_IS_SET`. The host treats a missing `CapAmb` line as zero and reads a missing `NoNewPrivs` line with `PR_GET_NO_NEW_PRIVS`.
+
+The `root` context works with `execve` of `bin/tfhost`, because uid 0 keeps the capability sets across `execve`. The `sdk` context and exact contexts without capabilities also work with `execve`. A non-root exact context with capabilities cannot keep them across `execve` without ambient capabilities. For that context, the switch child does not call `execve`. It verifies its identity from `/proc/self/status` and `/proc/self/attr/current`, writes the confirmation byte, sets the environment, and starts the app library directly with `dlopen` of the TV glibc. The app keeps the permitted and effective sets until it ends.
+
+| Requested context | UID:GID | Smack label | CapInh | CapPrm | CapEff | CapBnd | CapAmb | NoNewPrivs |
+|---|---|---|---|---|---|---|---|---|
+| `root` | 0:0 | `User` | `00000000002000e2` | `0000003fffffffff` | `0000003fffffffff` | `0000003fffffffff` | 0 | 0 |
+| `sdk` | 901:901 | `System` | `00000000002000e2` | 0 | 0 | `0000003fffffffff` | 0 | 1 |
+| exact non-root with `cap_net_bind_service` and `cap_kill` | 5001:100 | `User::Pkg::<package>` | `0000000000000420` | `0000000000000420` | `0000000000000420` | `0000003fffffffff` | 0 | 1 |
+
+The switch command starts `bin/tfhost` with `--library libtfroot.so` on Tizen 3. On Tizen 4 and newer, it starts the .NET host.
 
 | Requested context | UID:GID | Smack label | Groups | CapInh | CapPrm | CapEff | CapBnd | CapAmb | NoNewPrivs |
 |---|---|---|---|---|---|---|---|---|---|

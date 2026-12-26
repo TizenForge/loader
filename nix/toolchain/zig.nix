@@ -12,6 +12,9 @@
 }:
 let
   target = "-target arm-linux-gnueabi.${glibcVersion}";
+  # glibc 2.20 crashes on BIND_NOW with non-adjacent relocations, so Tizen 3 keeps lazy binding.
+  # The $ORIGIN run path finds the libraries of the package next to the binary.
+  tizen3LinkFlags = lib.optionalString (glibcVersion == "2.20") " -Wl,-z,lazy -Wl,-rpath,'$ORIGIN'";
   cache = "export ZIG_GLOBAL_CACHE_DIR=\${ZIG_GLOBAL_CACHE_DIR:-\${TMPDIR:-/tmp}/zig-cache}";
   # softfp keeps the soft-float calling convention of the TV and uses VFPv4 and NEON. Zig turns vfp2 off, which breaks NEON code.
   # The Khronos EGL and GLES headers come last, for libraries that render with GLES.
@@ -37,7 +40,7 @@ let
         # Hand-written ARM assembler keeps absolute addresses in .text; the loader relocates before mprotect.
         *)
           mode=c++
-          args+=(-Wl,-z,notext)
+          args+=(-Wl,-z,notext${tizen3LinkFlags})
           ;;
       esac
       source=""
@@ -98,7 +101,7 @@ symlinkJoin {
     # rustc passes its own flags, so the linker gives zig only the target.
     linker = writeShellScript "tv-linker" ''
       ${cache}
-      exec ${lib.getExe zig} cc ${target} "$@"
+      exec ${lib.getExe zig} cc ${target} "$@"${tizen3LinkFlags}
     '';
   };
 }

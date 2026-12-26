@@ -4,7 +4,7 @@ The loader follows the rules of `ld.so`. The sections [Libraries](#libraries), [
 
 ## How an app starts
 
-The package contains `bin/TizenForge.Loader.dll`. This is the same host for every app. The manifest sets `exec="TizenForge.Loader.dll"` and gives the library name in the app metadata:
+On Tizen 4 and newer, the package contains `bin/TizenForge.Loader.dll`. This is the same host for every app. The manifest sets `exec="TizenForge.Loader.dll"` and gives the library name in the app metadata:
 
 ```xml
 <metadata key="tizenforge.loader.library" value="libhello.so"/>
@@ -12,11 +12,13 @@ The package contains `bin/TizenForge.Loader.dll`. This is the same host for ever
 
 Tizen starts the host with the app ID in `AUL_APPID`. The host reads the manifest, then calls `TizenForge.Loader.Run` with that library name. `Loader.Run` maps `libtfloader.so` from its file and starts it. For a context other than `owner`, the host starts `libtfroot.so` first. The loader then loads `libhello.so` from the package and calls its function `tizenforge_app_main`.
 
-The host also starts a library from a root shell with `--library` or `--appid`, and with `--base-dir`, `--data-dir`, `--context` and arguments after `--`.
+On Tizen 3, the package contains the native host `bin/libtfhost.so` and the executable `bin/tfhost`. The manifest sets `exec="libtfhost.so"` with `type="capp"` and `api-version="3.0"`. `launchpad-loader` loads `libtfhost.so`, calls its `main` symbol, and passes the app ID in `AUL_APPID`. The host reads the manifest and loads `libhello.so` from `res/app` with `dlopen` of the TV glibc. It then calls `tizenforge_app_main`. Tizen 3 uses no .NET host and no `libtfloader.so`. For a context other than `owner`, the host starts `libtfroot.so` first.
+
+The host also starts a library from a root shell with `--library` or `--appid`, and with `--base-dir`, `--data-dir`, `--context` and arguments after `--`. On Tizen 3, `bin/tfhost` is this host.
 
 When a USB drive has the folder `tizenforge-logs` at the start of an app, the loader starts `tail`, which copies the logs of the app to `tizenforge-logs/<package>.log` on the drive while the app runs. The logs are `host.log`, `<package>.log` and `art.log` in the data folder. Each start adds to the file. A person can thus read the logs of a TV without root. The app needs the privilege `externalstorage`.
 
-A check without root cannot read `host.log`. For such a check, the metadata key `tizenforge.loader.trace` gives the path of a request file in the SDK staging folder. The first line of that file is a token of 32 hexadecimal digits. The host then writes an empty file `<request without suffix>.<token>.step.<step>` for each start step. The steps are `dotnet`, `mapped`, `log`, `error` and `ended`.
+A check without root cannot read `host.log`. For such a check, the metadata key `tizenforge.loader.trace` gives the path of a request file in the SDK staging folder. The first line of that file is a token of 32 hexadecimal digits. The host then writes an empty file `<request without suffix>.<token>.step.<step>` for each start step. The steps are `dotnet`, `mapped`, `log`, `error` and `ended`. The native host writes no `mapped` step, because the TV glibc loads the library.
 
 ## More apps in one package
 
@@ -26,9 +28,15 @@ A package can contain more apps through `extraApps`. The manifest lists them bef
 
 A package can request a privilege context with `context` in `lib.nativeApp`: `owner` (the default), `sdk`, `root` or an exact identity. For another context, the host loads `libtfroot.so`. The library asks the persistent TizenForge Root service to start the app again with that identity. When the root service is not active, the app exits with code 1. The value is not a security boundary, because every app of loader can use this route. The TizenForge Root project describes the root service. [Privilege levels](root/privilege-levels.md) gives the measured identities.
 
+Linux 4.1, the kernel of Tizen 3, has no ambient capabilities. The `root` context works because uid 0 keeps its capabilities across `execve`. A non-root exact context with capabilities cannot keep them across `execve`. The switch then starts the app library directly in the switch child without `execve`, after it verifies the identity and writes the confirmation. This path runs in the single-threaded native host.
+
 ## More native libraries and programs
 
-Your Rust code can load more native libraries, for example a C library or a game engine, with `dlopen`. Build them for the 32-bit ARM processor of the TV and add them to the package with `extraFiles`. Your code can also start the programs in the package with `posix_spawn` or `exec`. The sections below give the rules that differ from `ld.so`.
+Your Rust code can load more native libraries, for example a C library or a game engine, with `dlopen`. Build them for the 32-bit ARM processor of the TV and add them to the package with `extraFiles`. Your code can also start the programs in the package with `posix_spawn` or `exec`. The sections below give the rules that differ from `ld.so`. The loader sections apply to the Tizen 4 host. On Tizen 3, the TV glibc loads every library directly, so `DT_RUNPATH=$ORIGIN` finds the libraries of the package.
+
+## Tizen 3 libraries
+
+Tizen 3 has glibc 2.20. glibc 2.20 crashes when `BIND_NOW` binds a library with non-adjacent relocations. Libraries that the TV glibc loads must use lazy binding and must have no `BIND_NOW` flag. The Tizen 3 build sets `-Wl,-z,lazy` and `-Wl,-rpath,$ORIGIN` in the linker. The pack step refuses a Tizen 3 library with `BIND_NOW` or without the `$ORIGIN` run path. `tv-glibc-check 2.20` checks that a library needs no function that glibc 2.20 lacks.
 
 ## Libraries
 

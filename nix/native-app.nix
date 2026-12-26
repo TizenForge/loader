@@ -21,7 +21,10 @@
   signer,
   tv,
   rootLibrary,
+  rootLibraryTizen3 ? rootLibrary,
   rootMetadata,
+  nativeHost ? null,
+  glibcCheck ? null,
   capabilities,
   source ? null,
 }:
@@ -49,7 +52,9 @@ args@{
   taskmanage ? null,
   context ? "owner",
   metadata ? { },
-  glibc ? tv.glibc,
+  # The Tizen 3 profile builds for glibc 2.20 with the native host and lazy binding.
+  tizen3 ? false,
+  glibc ? (if tizen3 then "2.20" else tv.glibc),
   env ? { },
   # Programs that the tests of the app run on the build machine, for example an SSH client.
   testInputs ? [ ],
@@ -94,16 +99,18 @@ let
       fileName prebuilt
     else
       "lib${lib.replaceStrings [ "-" ] [ "_" ] (cargo.lib.name or cargo.package.name)}.so";
+  compilers = toolchain.override { glibcVersion = glibc; };
   nativeLibrary =
     mode:
     callPackage ./native-library.nix
       {
         inherit
           rustc-cross
-          toolchain
           testRoot
           tv
+          glibcCheck
           ;
+        toolchain = compilers;
       }
       {
         pname = "${packageId}-native${lib.optionalString (mode != "release") "-${mode}"}";
@@ -116,6 +123,7 @@ let
           glibc
           env
           testInputs
+          tizen3
           ;
         loaderSource = source;
       };
@@ -161,7 +169,7 @@ let
   otherApps = map (app: extraAppDefaults // app) extraApps;
   # A shared library stays in the package that provides it, so the app loads it by its path on the TV.
   runName = app: if app.shared then app.library else fileName app.library;
-  entryName = "TizenForge.Loader.dll";
+  entryName = if tizen3 then "libtfhost.so" else "TizenForge.Loader.dll";
   # The app database of Samsung has one row for a package, with the first UI app and the last UI app. A launch of the
   # first one starts the last one. So a package with more UI apps gets a hidden first one, which nothing starts.
   uiApps = lib.filter (app: !app.service) (otherApps ++ [ mainApp ]);
@@ -234,6 +242,9 @@ let
       apps
       privileges
       ;
+    appType = if tizen3 then "capp" else "dotnet";
+    apiVersion = if tizen3 then "3.0" else "4";
+    profile = if tizen3 then "tv" else "tv-samsung";
   };
   usesRoot =
     contextText != "owner" || lib.any (app: app.context != null && app.context != "owner") apps;
@@ -247,7 +258,8 @@ let
   metadataInputs =
     lib.optional (root != null)
       "${native.metadata}:${if package != null then package else cargo.package.name}"
-    ++ lib.optional usesRoot "${rootMetadata}:tizenforge-root";
+    ++ lib.optional usesRoot "${rootMetadata}:tizenforge-root"
+    ++ lib.optional tizen3 "${rootMetadata}:tizenforge-host";
   licenseFolder = runCommand "${packageId}-licenses" { nativeBuildInputs = [ python3 ]; } ''
     mkdir $out
     cp ${projectLicense} $out/LICENSE
@@ -269,7 +281,12 @@ let
     EOF
   '';
   addApp = library: app: ''
-    ${lib.optionalString (!app.shared) "add_files ${library} res/app/${fileName app.library}"}
+    ${
+      lib.optionalString (!app.shared) ''
+        checkLibrary ${library}
+        add_files ${library} res/app/${fileName app.library}
+      ''
+    }
   '';
   # The libraries of the workspace by file name, so the dev command builds the library of an extra app with cargo too.
   workspaceLibraries = lib.concatMapAttrs (
@@ -287,6 +304,33 @@ let
   # Packs the folder pkg into the .tpk file. The shell variable library is the library of the main app.
   packCommands = packWith (app: app.library);
   packWith = libraryOf: ''
+    checkLibrary() {
+      ${
+        if tizen3 then
+          ''
+            local library=$1
+            if ! readelf -h "$library" | grep -q 'soft-float ABI'; then
+              echo "pack: $library is not a library for the TV" >&2
+              exit 1
+            fi
+            if readelf -d "$library" | grep -q 'BIND_NOW'; then
+              echo "pack: $library binds now, which glibc 2.20 cannot load" >&2
+              exit 1
+            fi
+            if readelf -d "$library" | grep -qE 'FLAGS_1.*NOW'; then
+              echo "pack: $library binds now, which glibc 2.20 cannot load" >&2
+              exit 1
+            fi
+            if ! readelf -d "$library" | grep -qE '\(RUNPATH\).*\[\$ORIGIN\]'; then
+              echo "pack: $library has no \$ORIGIN run path" >&2
+              exit 1
+            fi
+            tv-glibc-check ${glibc} "$library"
+          ''
+        else
+          ":"
+      }
+    }
     add_files() {
       local source=$1 target=pkg/$2 file
       while IFS= read -r file; do
@@ -301,11 +345,16 @@ let
     }
     ${addApp "\"$library\"" mainApp}
     mkdir -p pkg/bin
-    cp ${host}/TizenForge.Loader.dll ${loader}/libtfloader.so pkg/bin/
+    ${
+      if tizen3 then
+        "cp ${nativeHost}/lib/libtfhost.so ${nativeHost}/bin/tfhost pkg/bin/"
+      else
+        "cp ${host}/TizenForge.Loader.dll ${loader}/libtfloader.so pkg/bin/"
+    }
     add_files ${licenseFolder} res/licenses
     ${lib.optionalString usesRoot ''
       mkdir -p pkg/res/app
-      cp ${rootLibrary}/lib/libtfroot.so pkg/res/app/libtfroot.so
+      cp ${if tizen3 then rootLibraryTizen3 else rootLibrary}/lib/libtfroot.so pkg/res/app/libtfroot.so
     ''}
     ${lib.optionalString (icon != null) "add_files ${icon} shared/res/${id}.png"}
     ${lib.concatMapStrings (app: addApp (libraryOf app) app) otherApps}
@@ -323,6 +372,23 @@ let
       echo "pack: $library is not a library for the TV" >&2
       exit 1
     fi
+    ${
+      lib.optionalString tizen3 ''
+        if readelf -d "$library" | grep -q 'BIND_NOW'; then
+          echo "pack: $library binds now, which glibc 2.20 cannot load" >&2
+          exit 1
+        fi
+        if readelf -d "$library" | grep -qE 'FLAGS_1.*NOW'; then
+          echo "pack: $library binds now, which glibc 2.20 cannot load" >&2
+          exit 1
+        fi
+        if ! readelf -d "$library" | grep -qE '\(RUNPATH\).*\[\$ORIGIN\]'; then
+          echo "pack: $library has no \$ORIGIN run path" >&2
+          exit 1
+        fi
+        tv-glibc-check ${glibc} "$library"
+      ''
+    }
     # zip stores the local time, and the Nix build runs in UTC.
     export TZ=UTC
     work=$(mktemp -d)
@@ -332,13 +398,15 @@ let
     install -m644 ${packageId}.tpk "$out/"
     echo "$out/${packageId}.tpk"
   '';
-  packTools = [
-    coreutils
-    diffutils
-    findutils
-    binutils
-    zip
-  ];
+  packTools =
+    [
+      coreutils
+      diffutils
+      findutils
+      binutils
+      zip
+    ]
+    ++ lib.optional (tizen3 && glibcCheck != null) glibcCheck;
   # Packs a library that cargo built outside Nix, for example in the shell of loader.
   pack = writeShellApplication {
     name = "pack";
@@ -361,13 +429,13 @@ let
     name = "dev";
     runtimeInputs = packTools ++ [
       rustc-cross
-      toolchain
+      compilers
       stdenv.cc
     ];
     runtimeEnv =
       import ./dev-environment.nix {
+        toolchain = compilers;
         inherit
-          toolchain
           tv
           qemu-user
           testRoot
@@ -397,6 +465,8 @@ let
     '';
   };
 in
+assert lib.assertMsg (tizen3 -> nativeHost != null)
+  "nativeApp: the tizen3 profile needs the nativeHost attribute";
 assert lib.assertMsg (
   lib.count (x: x != null) [
     crate
@@ -433,7 +503,7 @@ let
       pname = packageId + lib.optionalString debug "-debug";
       inherit version;
       dontUnpack = true;
-      nativeBuildInputs = [ zip ];
+      nativeBuildInputs = [ zip ] ++ lib.optionals tizen3 [ binutils ] ++ lib.optional (tizen3 && glibcCheck != null) glibcCheck;
       buildPhase = ''
         runHook preBuild
         library=${mainLibrary native}

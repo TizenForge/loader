@@ -68,7 +68,8 @@ the workspace root before packing. Standalone apps keep `crate = ./.;`.
 | `prebuilt` | `null` | A library that is already built. The package contains it, and no Rust build runs. |
 | `sharedLibrary` | `null` | The path on the TV of a library in another package. The package does not contain a library, and `pack` refuses the app. |
 | `version` | the Cargo version | The package version, `x.y.z` with x and y at most 255 and z at most 65535. |
-| `glibc` | `2.24` | The glibc version of the TV. A library then uses only the functions of this version. |
+| `tizen3` | `false` | Builds the package for Tizen 3: glibc 2.20, the native host in `bin/libtfhost.so` and `bin/tfhost`, a `capp` manifest with `api-version="3.0"`, lazy binding and the `$ORIGIN` run path. |
+| `glibc` | `2.24`, or `2.20` with `tizen3` | The glibc version of the TV. A library then uses only the functions of this version. |
 | `env` | `{ }` | Environment variables of the Rust build, for example a value that `option_env!` reads. |
 | `testInputs` | `[ ]` | Programs that the tests start on the build machine, for example an SSH client. |
 
@@ -103,6 +104,22 @@ A service with `onBoot = true` also gets `http://tizenforge.github.io/metadata/o
 A package with more than one UI app also gets the hidden UI app `<package>.first`. The app database of Samsung has one row for each package. For a launch of the first UI app, the TV starts the last UI app of the package, so nothing must start `<package>.first`. The TV puts the UI apps before the services, so a service as the first entry does not help.
 
 `extraFiles` is a list of `{ source, target }`. The package contains each `source`, a file or a folder, at the path `target`, for example `res/app/fonts`.
+
+### Tizen 3 packages
+
+Set `tizen3 = true` for a TV with Tizen 3.0. The package then has glibc 2.20, the native host `bin/libtfhost.so` and the native executable `bin/tfhost` in place of `TizenForge.Loader.dll` and `libtfloader.so`. The manifest has `type="capp"`, `api-version="3.0"`, `<profile name="tv"/>` and `exec="libtfhost.so"`. For a context other than `owner`, the package contains `res/app/libtfroot.so` built for glibc 2.20. The host and the libraries of the package use lazy binding, have no `BIND_NOW` flag and have `DT_RUNPATH=$ORIGIN`. The build checks these properties with `readelf` and checks the glibc symbols with `tv-glibc-check 2.20`. It refuses a prebuilt library that binds now or lacks the run path.
+
+```nix
+loader.lib.nativeApp {
+  crate = ./.;
+  prefix = "org.example";
+  id = "hello";
+  name = "Hello";
+  tizen3 = true;
+}
+```
+
+The flake packages `libtfroot-tizen3` and `native-host` hold the separate Tizen 3 root library and host. The check `tizen3-test` verifies them. The `dev` command of a Tizen 3 package uses the glibc 2.20 toolchain.
 
 ### Licenses
 

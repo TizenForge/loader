@@ -1,0 +1,22 @@
+[package]
+name = "tizenforge-host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "tizenforge_host"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tfhost"
+path = "src/main.rs"
+
+[dependencies]
+base64 = "0.22"
+libc = "0.2"
+
+[lints]
+workspace = true

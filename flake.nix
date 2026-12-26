@@ -63,6 +63,10 @@
               mkdir -p $out/crates/${name}/src
               cp ${./crates + "/${name}/Cargo.toml"} $out/crates/${name}/Cargo.toml
               touch $out/crates/${name}/src/lib.rs
+              ${
+                pkgs.lib.optionalString (builtins.pathExists (./crates + "/${name}/src/main.rs"))
+                  "echo 'fn main() {}' > $out/crates/${name}/src/main.rs"
+              }
             '') crateNames
           );
           # The setup hook copies the vendored crates with new times, and cargo then runs their build scripts again.
@@ -113,13 +117,18 @@
                 buildPhase = attrs.finalBuild;
               }
             );
-          cargoCross = ''
-            export CARGO_TARGET_${tv.cargoEnv}_LINKER=${toolchain.linker}
-            export CARGO_TARGET_${tv.cargoEnv}_RUSTFLAGS="${tv.rustFlags}"
-          '';
+          cargoCrossFor =
+            toolchain:
+            ''
+              export CARGO_TARGET_${tv.cargoEnv}_LINKER=${toolchain.linker}
+              export CARGO_TARGET_${tv.cargoEnv}_RUSTFLAGS="${tv.rustFlags}"
+            '';
+          cargoCross = cargoCrossFor toolchain;
           rustc-cross = pkgs.callPackage ./nix/toolchain/rust.nix { inherit tv; };
           dotnetProject = pkgs.callPackage ./nix/dotnet.nix { inherit dotnet-sdk_6; };
           toolchain = pkgs.callPackage ./nix/toolchain/zig.nix { inherit tv; };
+          tizen3Toolchain = toolchain.override { glibcVersion = "2.20"; };
+          tizen3CargoCross = cargoCrossFor tizen3Toolchain;
           glibcCheck = pkgs.callPackage ./nix/toolchain/glibc-check.nix { inherit (cross) glibc; };
           toolchain-test = pkgs.callPackage ./nix/toolchain/test.nix { inherit toolchain glibcCheck; };
           netstandard = pkgs.callPackage ./nix/netstandard.nix { };
@@ -159,6 +168,73 @@
               install -Dm444 target/${tv.rustTarget}/release/libtizenforge_root.so $out/lib/libtfroot.so
             '';
           };
+          tfrootTizen3 = withDependencies "tfroot-tizen3" {
+            nativeBuildInputs = [
+              rustc-cross
+              rustc-cross.rustPlatform.cargoSetupHook
+            ];
+            buildPhase = ''
+              ${tizen3CargoCross}
+              cargo build --offline --locked --release --target ${tv.rustTarget} -p tizenforge-root
+            '';
+            finalBuild = ''
+              ${tizen3CargoCross}
+              cargo build --offline --locked --release --target ${tv.rustTarget} -p tizenforge-root
+            '';
+            finalInstall = ''
+              install -Dm444 target/${tv.rustTarget}/release/libtizenforge_root.so $out/lib/libtfroot.so
+            '';
+          };
+          nativeHost = withDependencies "native-host" {
+            nativeBuildInputs = [
+              rustc-cross
+              rustc-cross.rustPlatform.cargoSetupHook
+            ];
+            buildPhase = ''
+              ${tizen3CargoCross}
+              cargo build --offline --locked --release --target ${tv.rustTarget} -p tizenforge-host -p tizenforge-host-entry
+            '';
+            finalBuild = ''
+              ${tizen3CargoCross}
+              cargo build --offline --locked --release --target ${tv.rustTarget} -p tizenforge-host -p tizenforge-host-entry
+            '';
+            finalInstall = ''
+              install -Dm755 target/${tv.rustTarget}/release/tfhost $out/bin/tfhost
+              install -Dm755 target/${tv.rustTarget}/release/libtfhost.so $out/lib/libtfhost.so
+            '';
+          };
+          tizen3-test = pkgs.runCommand "tizenforge-tizen3-test"
+            {
+              nativeBuildInputs = [
+                pkgs.binutils
+                pkgs.bash
+                glibcCheck
+              ];
+            }
+            ''
+              path() {
+                readelf -h "$1" | grep -q 'soft-float ABI'
+                readelf -d "$1" | grep -q 'ld-linux-armhf' && exit 1
+                if readelf -d "$1" | grep -q 'BIND_NOW'; then
+                  echo "tizen3: $1 binds now" >&2
+                  exit 1
+                fi
+                if readelf -d "$1" | grep -qE 'FLAGS_1.*NOW'; then
+                  echo "tizen3: $1 binds now" >&2
+                  exit 1
+                fi
+                if ! readelf -d "$1" | grep -qE '\(RUNPATH\).*\[\$ORIGIN\]'; then
+                  echo "tizen3: $1 has no \$ORIGIN run path" >&2
+                  exit 1
+                fi
+              }
+              for file in ${nativeHost}/lib/libtfhost.so ${nativeHost}/bin/tfhost ${tfrootTizen3}/lib/libtfroot.so; do
+                path "$file"
+              done
+              readelf -W --dyn-syms ${nativeHost}/lib/libtfhost.so | grep -qE ' main$'
+              tv-glibc-check 2.20 ${nativeHost}/lib/libtfhost.so ${nativeHost}/bin/tfhost ${tfrootTizen3}/lib/libtfroot.so
+              touch $out
+            '';
           # The dependency graph of libtfroot for the third-party license file of each package.
           rootMetadata = pkgs.stdenv.mkDerivation {
             name = "tizenforge-root-metadata";
@@ -185,7 +261,12 @@
               ;
             capabilities = capabilityNames;
             rootLibrary = tfroot;
-            inherit rootMetadata;
+            rootLibraryTizen3 = tfrootTizen3;
+            inherit
+              glibcCheck
+              nativeHost
+              rootMetadata
+              ;
           };
           # The glibc and libgcc_s of an ARM build, so that qemu-arm runs the tests of an app.
           testRoot = pkgs.runCommand "tizenforge-test-root" { } ''
@@ -208,6 +289,7 @@
               toolchain
               testRoot
               tv
+              glibcCheck
               ;
           };
           cargoMembers = import ./nix/cargo-members.nix { inherit lib; };
@@ -222,7 +304,15 @@
             version = self.shortRev or "dirty";
           };
           native-app-test = pkgs.callPackage ./nix/native-app-test.nix {
-            inherit nativeApp loader;
+            inherit
+              nativeApp
+              loader
+              glibcCheck
+              ;
+            inherit (pkgs)
+              zig
+              binutils
+              ;
           };
         in
         {
@@ -250,6 +340,8 @@
               glibcCheck
               ;
             libtfroot = tfroot;
+            libtfroot-tizen3 = tfrootTizen3;
+            native-host = nativeHost;
           };
           checks.${system} = {
             inherit
@@ -258,6 +350,7 @@
               loader
               loader-test
               native-app-test
+              tizen3-test
               toolchain-test
               ;
             tests = withDependencies "tests" {

@@ -11,6 +11,7 @@
   toolchain,
   testRoot,
   tv,
+  glibcCheck ? null,
 }:
 {
   pname,
@@ -25,6 +26,7 @@
   mode ? "release",
   env ? { },
   testInputs ? [ ],
+  tizen3 ? false,
 }:
 let
   inherit (rustc-cross) rustPlatform;
@@ -387,7 +389,10 @@ stdenv.mkDerivation (
   common
   // {
     inherit pname;
-    nativeBuildInputs = common.nativeBuildInputs ++ lib.optionals (mode == "test") testInputs;
+    nativeBuildInputs =
+      common.nativeBuildInputs
+      ++ lib.optionals (mode == "test") testInputs
+      ++ lib.optional (tizen3 && glibcCheck != null) glibcCheck;
     src = crateSource;
     sourceRoot = "source";
     unpackPhase = "cp -r --no-preserve=mode ${crateSource} source\nrunHook postUnpack";
@@ -422,6 +427,23 @@ stdenv.mkDerivation (
           runHook preInstall
           readelf -h ${output}/${library} | grep -q 'soft-float ABI'
           if readelf -d ${output}/${library} | grep -q 'ld-linux-armhf'; then exit 1; fi
+          ${
+            lib.optionalString tizen3 ''
+              if readelf -d ${output}/${library} | grep -q 'BIND_NOW'; then
+                echo "${library}: the Tizen 3 library binds now" >&2
+                exit 1
+              fi
+              if readelf -d ${output}/${library} | grep -qE 'FLAGS_1.*NOW'; then
+                echo "${library}: the Tizen 3 library binds now" >&2
+                exit 1
+              fi
+              if ! readelf -d ${output}/${library} | grep -qE '\(RUNPATH\).*\[\$ORIGIN\]'; then
+                echo "${library}: the Tizen 3 library has no \$ORIGIN run path" >&2
+                exit 1
+              fi
+              ${lib.optionalString (glibcCheck != null) "tv-glibc-check ${glibc} ${output}/${library}"}
+            ''
+          }
           install -Dm444 ${output}/${library} $out/${library}
           runHook postInstall
         '';

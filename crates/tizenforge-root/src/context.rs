@@ -288,8 +288,11 @@ fn resolve_group_names<S: AsRef<str>>(names: &[S], groups: &dyn Fn(&str) -> Opti
 }
 
 impl Context {
-    /// The identity that the final process must have after the switched launch starts.
-    pub fn expected(&self) -> Identity {
+    /// The identity that the final process must have after a switch on a kernel with or without ambient capabilities.
+    ///
+    /// Linux before 4.3 has no ambient capabilities. A non-root context with capabilities then keeps its
+    /// permitted and effective sets, because the switched app starts without `execve`.
+    pub fn expected_with(&self, ambient_supported: bool) -> Identity {
         let groups = self.group_gids.clone();
         if self.uid == 0 {
             Identity {
@@ -304,7 +307,7 @@ impl Context {
                 no_new_privs: u8::from(self.no_new_privs),
                 smack: self.smack.clone(),
             }
-        } else {
+        } else if ambient_supported {
             let ambient = self.cap_ambient;
             Identity {
                 uid: self.uid,
@@ -315,6 +318,19 @@ impl Context {
                 cap_effective: ambient,
                 cap_bounding: self.cap_bounding,
                 cap_ambient: ambient,
+                no_new_privs: u8::from(self.no_new_privs),
+                smack: self.smack.clone(),
+            }
+        } else {
+            Identity {
+                uid: self.uid,
+                gid: self.gid,
+                groups,
+                cap_inheritable: self.cap_inheritable,
+                cap_permitted: self.cap_permitted,
+                cap_effective: self.cap_effective,
+                cap_bounding: self.cap_bounding,
+                cap_ambient: 0,
                 no_new_privs: u8::from(self.no_new_privs),
                 smack: self.smack.clone(),
             }
@@ -474,7 +490,7 @@ mod tests {
         assert_eq!((root.uid, root.gid), (0, 0));
         assert_eq!(root.smack, "User");
         assert_eq!(root.cap_effective, ALL_CAPABILITIES);
-        assert_eq!(root.expected().cap_effective, ALL_CAPABILITIES);
+        assert_eq!(root.expected_with(true).cap_effective, ALL_CAPABILITIES);
         let sdk = Request::parse("sdk").unwrap().resolve(&lookup).unwrap();
         assert_eq!((sdk.uid, sdk.gid), (901, 901));
         assert_eq!(sdk.smack, "System");
@@ -491,13 +507,13 @@ mod tests {
         assert_eq!(context.uid, 5001);
         assert_eq!(context.group_gids, vec![29, 44]);
         assert_eq!(context.cap_ambient, (1 << 5) | (1 << 10));
-        assert_eq!(context.expected().cap_effective, (1 << 5) | (1 << 10));
+        assert_eq!(context.expected_with(true).cap_effective, (1 << 5) | (1 << 10));
         assert_eq!(
             Request::parse("exact:uid=0;gid=0;groups=;caps=cap_net_bind_service;smack=User")
                 .unwrap()
                 .resolve(&lookup)
                 .unwrap()
-                .expected()
+                .expected_with(true)
                 .cap_bounding,
             1 << 10
         );
@@ -508,6 +524,29 @@ mod tests {
         assert!(Request::parse("exact:uid=1;gid=1;groups=;caps=cap_fake;smack=User").is_err());
         assert!(Request::parse("exact:uid=1;gid=1;groups=;caps=;smack=bad label").is_err());
         assert!(Request::parse("other").is_err());
+    }
+
+    #[test]
+    fn a_kernel_without_ambient_keeps_non_root_capabilities_without_exec() {
+        let context = Request::parse("exact:uid=5001;gid=100;groups=audio;caps=cap_net_bind_service,cap_kill;smack=User")
+            .unwrap()
+            .resolve(&lookup)
+            .unwrap();
+        let masks = (1 << 5) | (1 << 10);
+        let without = context.expected_with(false);
+        assert_eq!(without.cap_permitted, masks);
+        assert_eq!(without.cap_effective, masks);
+        assert_eq!(without.cap_ambient, 0);
+        let with = context.expected_with(true);
+        assert_eq!(with.cap_permitted, masks);
+        assert_eq!(with.cap_effective, masks);
+        assert_eq!(with.cap_ambient, masks);
+        let sdk = Request::parse("sdk").unwrap().resolve(&lookup).unwrap();
+        assert_eq!(sdk.expected_with(false), sdk.expected_with(true));
+        let root = Request::parse("root").unwrap().resolve(&lookup).unwrap();
+        assert_eq!(root.expected_with(false), root.expected_with(true));
+        let empty = Request::parse("exact:uid=5001;gid=100;groups=;caps=;smack=User").unwrap().resolve(&lookup).unwrap();
+        assert_eq!(empty.expected_with(false), empty.expected_with(true));
     }
 
     #[test]

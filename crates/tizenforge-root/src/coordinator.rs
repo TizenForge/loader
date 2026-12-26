@@ -1,10 +1,10 @@
 //! The owner-side coordinator that asks the root service for the switch and checks its confirmation.
 
+use crate::app_host::AppHost;
 use crate::context::{Identity, resolve_context};
-use crate::dotnet::DotnetHost;
 use crate::service;
 use crate::spec::Spec;
-use crate::switch::CONFIRM_PREFIX;
+use crate::switch::{CONFIRM_PREFIX, ambient_supported};
 use rand_core::{OsRng, RngCore};
 use std::env;
 use std::fs::{self, OpenOptions};
@@ -45,11 +45,11 @@ fn escalate(data_dir: &Path, app_dir: &Path, package: &str, arguments: &[Vec<u8>
     let library = env::var("TIZENFORGE_LOADER_APP_LIBRARY").map_err(|_| "TIZENFORGE_LOADER_APP_LIBRARY is not set".to_string())?;
     let context_text = env::var("TIZENFORGE_LOADER_CONTEXT").map_err(|_| "TIZENFORGE_LOADER_CONTEXT is not set".to_string())?;
     let context = resolve_context(&context_text)?;
-    let expected = context.expected();
+    let expected = context.expected_with(ambient_supported());
     let package_root =
         app_dir.parent().and_then(Path::parent).ok_or_else(|| format!("{} is not the res/app folder of a package", app_dir.display()))?;
     fs::create_dir_all(data_dir).map_err(|error| format!("cannot create {}: {error}", data_dir.display()))?;
-    let host = DotnetHost::open(package_root)?;
+    let host = AppHost::open(package_root)?;
 
     let mut token_bytes = [0u8; 16];
     OsRng.try_fill_bytes(&mut token_bytes).map_err(|error| format!("cannot make the switch token: {error}"))?;
@@ -60,7 +60,7 @@ fn escalate(data_dir: &Path, app_dir: &Path, package: &str, arguments: &[Vec<u8>
         environment.push((name.as_bytes().to_vec(), value.as_bytes().to_vec()));
     }
     let spec = Spec {
-        host_dll: host.dll_path().to_path_buf(),
+        host_dll: host.host_path().to_path_buf(),
         package: package.to_string(),
         package_root: package_root.to_path_buf(),
         data_dir: data_dir.to_path_buf(),

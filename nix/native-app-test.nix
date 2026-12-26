@@ -5,6 +5,9 @@
   unzip,
   nativeApp,
   loader,
+  glibcCheck,
+  zig,
+  binutils,
 }:
 # The build must refuse two different files with one name.
 let
@@ -120,6 +123,41 @@ let
       splashScreen = false;
     }
   );
+  tizen3Args = workspaceArgs // { tizen3 = true; };
+  tizen3App = nativeApp tizen3Args;
+  tizen3RootApp = nativeApp (tizen3Args // { context = "root"; });
+  tizen3ExactApp = nativeApp (
+    tizen3Args
+    // {
+      context = {
+        uid = 5001;
+        gid = 100;
+        groups = [
+          "audio"
+          "video"
+        ];
+        capabilities = [
+          "cap_net_bind_service"
+          "cap_kill"
+        ];
+        smack = "User::Pkg::org.example.test";
+      };
+    }
+  );
+  badLibrary = runCommand "tizenforge-bad-tizen3-library" { nativeBuildInputs = [ zig ]; } ''
+    export ZIG_GLOBAL_CACHE_DIR=$TMPDIR/zig-cache
+    mkdir -p $out
+    echo 'int tizenforge_bad(void) { return 1; }' > bad.c
+    zig cc -target arm-linux-gnueabi.2.20 -mcpu=cortex_a15 -mfloat-abi=softfp -shared -fPIC \
+      -Wl,-z,now -Wl,-rpath,'$ORIGIN' bad.c -o $out/libbad.so
+  '';
+  rejectedTizen3 = nativeApp (
+    common
+    // {
+      tizen3 = true;
+      prebuilt = "${badLibrary}/libbad.so";
+    }
+  );
   badContextName = withContext "exact:uid=0;gid=0;smack=User";
   badContextCap = withContext {
     uid = 0;
@@ -135,7 +173,13 @@ assert rejects (builtins.removeAttrs workspaceArgs [ "package" ]);
 assert rejects (workspaceArgs // { crate = ./test-workspace; });
 assert badContextNameRejected;
 assert badContextCapRejected;
-runCommand "tizenforge-native-app-test" { nativeBuildInputs = [ unzip ]; } ''
+runCommand "tizenforge-native-app-test" {
+  nativeBuildInputs = [
+    unzip
+    binutils
+    glibcCheck
+  ];
+} ''
   unzip -p ${workspaceApp}/org.example.test.tpk tizen-manifest.xml > workspace.xml
   grep -qF 'version="1.2.3"' workspace.xml
   grep -qF 'value="libsample_entry.so"' workspace.xml
@@ -192,5 +236,35 @@ runCommand "tizenforge-native-app-test" { nativeBuildInputs = [ unzip ]; } ''
   ! grep -q ' res/app/' shared.txt
   [ "$(awk '$4 ~ /\.dll$/ {print $4}' shared.txt)" = bin/TizenForge.Loader.dll ]
   unzip -p ${shared}/org.example.test.tpk tizen-manifest.xml | grep -qF 'key="tizenforge.loader.library" value="/opt/usr/apps/org.example.provider/shared/res/libprovider.so"'
+  unzip -l ${tizen3App}/org.example.test.tpk > tizen3.txt
+  grep -q ' bin/libtfhost.so$' tizen3.txt
+  grep -q ' bin/tfhost$' tizen3.txt
+  grep -q ' res/app/libsample_entry.so$' tizen3.txt
+  ! grep -q ' bin/TizenForge.Loader.dll$' tizen3.txt
+  ! grep -q ' libtfloader.so$' tizen3.txt
+  ! grep -q ' res/app/libtfroot.so$' tizen3.txt
+  unzip -p ${tizen3App}/org.example.test.tpk tizen-manifest.xml > tizen3.xml
+  grep -qF 'api-version="3.0"' tizen3.xml
+  grep -qF '<profile name="tv"/>' tizen3.xml
+  ! grep -qF 'tv-samsung' tizen3.xml
+  grep -qF 'appid="org.example.test" exec="libtfhost.so" type="capp"' tizen3.xml
+  grep -qF 'key="tizenforge.loader.library" value="libsample_entry.so"' tizen3.xml
+  ! grep -qF 'key="tizenforge.loader.context"' tizen3.xml
+  unzip -p ${tizen3App}/org.example.test.tpk res/licenses/THIRD-PARTY.txt | grep -q '^base64 '
+  unzip -l ${tizen3RootApp}/org.example.test.tpk | grep -q ' res/app/libtfroot.so$'
+  unzip -p ${tizen3RootApp}/org.example.test.tpk tizen-manifest.xml | grep -qF 'key="tizenforge.loader.context" value="root"'
+  unzip -p ${tizen3RootApp}/org.example.test.tpk tizen-manifest.xml | grep -qF 'exec="libtfhost.so" type="capp"'
+  unzip -p ${tizen3ExactApp}/org.example.test.tpk tizen-manifest.xml | grep -qF 'key="tizenforge.loader.context" value="exact:uid=5001;gid=100;groups=audio,video;caps=cap_net_bind_service,cap_kill;smack=User::Pkg::org.example.test"'
+  mkdir tizen3
+  unzip -q ${tizen3RootApp}/org.example.test.tpk -d tizen3
+  for file in tizen3/bin/libtfhost.so tizen3/bin/tfhost tizen3/res/app/libtfroot.so tizen3/res/app/libsample_entry.so; do
+    readelf -h "$file" | grep -q 'soft-float ABI'
+    ! readelf -d "$file" | grep -q 'BIND_NOW'
+    ! readelf -d "$file" | grep -qE 'FLAGS_1.*NOW'
+    readelf -d "$file" | grep -qE '\(RUNPATH\).*\[\$ORIGIN\]'
+  done
+  readelf -W --dyn-syms tizen3/bin/libtfhost.so | grep -qE ' main$'
+  tv-glibc-check 2.20 tizen3/bin/libtfhost.so tizen3/bin/tfhost tizen3/res/app/libtfroot.so tizen3/res/app/libsample_entry.so
+  grep -qF 'binds now' ${testers.testBuildFailure rejectedTizen3}/testBuildFailure.log
   touch $out
 ''

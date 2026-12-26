@@ -41,6 +41,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "tizenforge-host"
+version = "0.2.0"
+dependencies = [
+ "base64",
+ "libc",
+]
+
+[[package]]
+name = "tizenforge-host-entry"
+version = "0.2.0"
+dependencies = [
+ "tizenforge-host",
+]
+
+[[package]]
 name = "tizenforge-root"
 version = "0.2.0"
 dependencies = [

@@ -84,25 +84,7 @@ impl DotnetHost {
     ///
     /// It prints the confirmation of the switch on standard output and returns the exit code of the switch.
     pub fn switch_command(&self, package_root: &Path, data_dir: &Path, spec_path: &Path) -> String {
-        let (executable, mut arguments) = self.command();
-        arguments.extend([
-            "--library".to_string(),
-            "libtfroot.so".to_string(),
-            "--base-dir".to_string(),
-            package_root.to_string_lossy().into_owned(),
-            "--data-dir".to_string(),
-            data_dir.to_string_lossy().into_owned(),
-            "--".to_string(),
-            "--tizenforge-switch".to_string(),
-            spec_path.to_string_lossy().into_owned(),
-        ]);
-        let mut command = String::from("env XDG_RUNTIME_DIR=/run LD_LIBRARY_PATH=/usr/lib ");
-        command.push_str(&quote(&executable.to_string_lossy()));
-        for argument in arguments {
-            command.push(' ');
-            command.push_str(&quote(&argument));
-        }
-        command
+        crate::app_host::build_switch_command(&self.command(), package_root, data_dir, spec_path)
     }
 }
 
@@ -147,7 +129,7 @@ fn parse_version(name: &str) -> Vec<u64> {
         .collect()
 }
 
-fn quote(value: &str) -> String {
+pub(crate) fn quote(value: &str) -> String {
     if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_./:@".contains(&byte)) {
         value.to_string()
     } else {

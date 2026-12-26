@@ -12,14 +12,15 @@ A normal windowed app needs Developer Mode. Reading logs and enabling startup se
 
 ## What you get
 
-- `TizenForge.Loader.dll`, the .NET host that Tizen starts. It reads the library name from the manifest metadata and starts the library.
-- `libtfloader.so`, a loader that loads ELF libraries as `ld.so` does. It maps the code of a library from its file.
-- A Rust, C and C++ toolchain for the 32-bit ARM processor of the TV and glibc 2.24, which Tizen 4 and newer have.
+- `TizenForge.Loader.dll`, the .NET host that Tizen 4 and newer start. It reads the library name from the manifest metadata and starts the library.
+- `libtfloader.so`, a loader that loads ELF libraries as `ld.so` does on Tizen 4 and newer. It maps the code of a library from its file.
+- The native host `libtfhost.so` and `tfhost` for Tizen 3, which use the TV glibc 2.20 directly.
+- A Rust, C and C++ toolchain for the 32-bit ARM processor of the TV, with glibc 2.24 for Tizen 4 and newer and glibc 2.20 for Tizen 3.
 - `lib.nativeApp`, a Nix function that makes an installable `.tpk` package from a Rust crate.
 
 ## Getting started
 
-You need a Linux PC (`x86_64` or `aarch64`) with [Nix](https://nixos.org/download/) and flakes, and a TV with Tizen 4.0 or newer. Tizen 7 is the tested version. The project tested the build on `x86_64-linux`.
+You need a Linux PC (`x86_64` or `aarch64`) with [Nix](https://nixos.org/download/) and flakes, and a TV with Tizen 4.0 or newer. Tizen 7 is the tested version. Tizen 3.0 packages need the option `tizen3 = true`, as [Packaging](docs/packaging.md#tizen-3-packages) describes. The project tested the build on `x86_64-linux`.
 
 Make a Rust library crate. `Cargo.toml`:
 

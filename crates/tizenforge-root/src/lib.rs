@@ -10,6 +10,7 @@
 //! it asked the app to end with SIGTERM. When the root service is not active, the owner process exits with an
 //! error. The library does not start the root service.
 
+mod app_host;
 mod context;
 mod coordinator;
 mod dotnet;
