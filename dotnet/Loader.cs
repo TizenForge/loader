@@ -48,7 +48,7 @@ namespace TizenForge
 
         /// <summary>Starts the library of the installed package with a subfolder of the app data folder.</summary>
         public static int Run(string library, string dataSub) =>
-            RunWithArguments(library, PackageRoot(), DataDirectory(dataSub), AppContext.BaseDirectory, CommandArguments());
+            RunWithArguments(library, PackageRoot(), DataDirectory(dataSub), LoaderBinDirectory(), CommandArguments());
 
         /// <summary>Starts a library in a staging folder that the TV did not install. The loader reads res/app and writes host.log in the root folder.</summary>
         public static int RunStaged(string library, string root) => RunStaged(library, root, CommandArguments());
@@ -143,13 +143,42 @@ namespace TizenForge
         public static string DataDirectory(string dataSub = "") =>
             Path.Combine("/home/owner/apps_rw", Path.GetFileName(PackageRoot()), "data", dataSub);
 
+        static string LoaderBinDirectory()
+        {
+            if (File.Exists(Path.Combine(AppContext.BaseDirectory, LoaderFile)))
+                return AppContext.BaseDirectory;
+            string asmDir = Path.GetDirectoryName(typeof(Loader).Assembly.Location);
+            if (!string.IsNullOrEmpty(asmDir) && File.Exists(Path.Combine(asmDir, LoaderFile)))
+                return asmDir;
+            return Path.Combine(PackageRoot(), "bin");
+        }
+
+        static string ResolveSymlink(string path)
+        {
+            string clean = CleanPath(path);
+            var target = new byte[Page];
+            int length = (int)readlink(clean, target, (UIntPtr)target.Length);
+            return length > 0 ? CleanPath(Path.Combine(Path.GetDirectoryName(clean), Encoding.UTF8.GetString(target, 0, length))) : clean;
+        }
+
         // The launcher starts the app from /proc/<pid>/fd/<n>/bin, a link to the package folder.
         static string PackageRoot()
         {
-            string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."));
-            var target = new byte[Page];
-            int length = (int)readlink(root, target, (UIntPtr)target.Length);
-            return length > 0 ? Path.Combine(Path.GetDirectoryName(root), Encoding.UTF8.GetString(target, 0, length)) : root;
+            string aulRoot = Environment.GetEnvironmentVariable("AUL_ROOT_PATH");
+            if (!string.IsNullOrEmpty(aulRoot))
+                return ResolveSymlink(aulRoot);
+            string root = ResolveSymlink(Path.Combine(AppContext.BaseDirectory, ".."));
+            if (!File.Exists(Path.Combine(root, "tizen-manifest.xml")))
+            {
+                string asmDir = Path.GetDirectoryName(typeof(Loader).Assembly.Location);
+                if (!string.IsNullOrEmpty(asmDir))
+                {
+                    string asmRoot = ResolveSymlink(Path.Combine(asmDir, ".."));
+                    if (File.Exists(Path.Combine(asmRoot, "tizen-manifest.xml")))
+                        return asmRoot;
+                }
+            }
+            return root;
         }
 
         // Maps the read-only and executable PT_LOAD segments from the file, so the page cache shares the loader code
