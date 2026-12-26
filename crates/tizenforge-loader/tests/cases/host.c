@@ -13,7 +13,10 @@ void app_functions(void) {
     char path[256];
     CHECK(load("libmore.so") == NULL);
     child_path(path, sizeof path, "more");
-    tizenforge_add_search_dir(path);
+    void (*add)(const char *) = (void (*)(const char *))dlsym(RTLD_DEFAULT, "tizenforge_add_search_dir");
+    CHECK(add == tizenforge_add_search_dir);
+    CHECK(dlsym(dlopen(NULL, RTLD_LAZY), "tizenforge_add_search_dir") == (void *)add);
+    add(path);
     CHECK(CALL(load("libmore.so"), "next") == 1);
 
     tizenforge_set_glibc_lookup(replace);

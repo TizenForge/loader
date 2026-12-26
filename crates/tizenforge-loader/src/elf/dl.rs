@@ -3,7 +3,7 @@ use super::module::{Module, all_modules, close_unused, module_at, modules};
 use super::search::{Source, find_loaded, find_source};
 use super::symbols::{Name, Symbol, Version};
 use super::{error, shim};
-use crate::api::text;
+use crate::api::{self, text};
 use crate::ffi::{self, Ptr};
 use crate::fs::cstring;
 use crate::lock::{self, LoadGuard};
@@ -145,7 +145,11 @@ unsafe fn find(handle: Ptr, symbol: *const c_char, version: *const c_char, calle
         return symbol.resolve() as Ptr;
     }
     match handle {
-        Handle::Default | Handle::Main | Handle::Next => system(ffi::RTLD_DEFAULT),
+        Handle::Default | Handle::Main | Handle::Next => {
+            let found = system(ffi::RTLD_DEFAULT);
+            // An app that also runs without this loader looks for the functions of the loader here.
+            if found.is_null() { api::lookup(name.text).map_or(found, |function| function as Ptr) } else { found }
+        }
         Handle::Ours(module) => {
             let group = module.group();
             let handles = group.iter().flat_map(|m| m.system());
