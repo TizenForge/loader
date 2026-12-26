@@ -42,10 +42,19 @@ impl AppHost {
     }
 
     /// The executable and arguments that start the host.
+    #[allow(dead_code)]
     pub fn command(&self) -> (PathBuf, Vec<String>) {
         match self {
             AppHost::Dotnet(host) => host.command(),
             AppHost::Native(host) => host.command(),
+        }
+    }
+
+    /// All executables and arguments that can start the host, best first.
+    pub fn commands(&self) -> Vec<(PathBuf, Vec<String>)> {
+        match self {
+            AppHost::Dotnet(host) => host.commands(),
+            AppHost::Native(host) => vec![host.command()],
         }
     }
 
@@ -55,7 +64,7 @@ impl AppHost {
     pub fn switch_command(&self, package_root: &Path, data_dir: &Path, spec_path: &Path) -> String {
         match self {
             AppHost::Dotnet(host) => host.switch_command(package_root, data_dir, spec_path),
-            AppHost::Native(host) => build_switch_command(&host.command(), package_root, data_dir, spec_path),
+            AppHost::Native(host) => build_switch_commands(&[host.command()], package_root, data_dir, spec_path),
         }
     }
 }
@@ -81,7 +90,28 @@ impl NativeHost {
     }
 }
 
-pub(crate) fn build_switch_command(command: &(PathBuf, Vec<String>), package_root: &Path, data_dir: &Path, spec_path: &Path) -> String {
+pub(crate) fn build_switch_commands(commands: &[(PathBuf, Vec<String>)], package_root: &Path, data_dir: &Path, spec_path: &Path) -> String {
+    let attempts: Vec<String> = commands.iter().map(|command| build_switch_command(command, package_root, data_dir, spec_path)).collect();
+    if attempts.len() <= 1 {
+        return attempts.into_iter().next().unwrap_or_default();
+    }
+    // The shell starts the next host only when the previous shell command cannot start that file.
+    let mut text = String::new();
+    for (index, attempt) in attempts.iter().enumerate() {
+        if index > 0 {
+            text.push_str("if [ \"$rc\" = 126 ] || [ \"$rc\" = 127 ]; then ");
+        }
+        text.push_str(attempt);
+        text.push_str("; rc=$?; ");
+    }
+    for _ in 1..attempts.len() {
+        text.push_str("fi; ");
+    }
+    text.push_str("exit \"$rc\"");
+    text
+}
+
+fn build_switch_command(command: &(PathBuf, Vec<String>), package_root: &Path, data_dir: &Path, spec_path: &Path) -> String {
     let (executable, arguments) = command;
     let mut arguments = arguments.clone();
     arguments.extend([

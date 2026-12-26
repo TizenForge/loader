@@ -188,6 +188,7 @@ runCommand "tizenforge-native-app-test" {
   [ -e ${twoApps "${loader}/libtfloader.so"}/org.example.test.tpk ]
   unzip -l ${withFiles [ ]}/org.example.test.tpk > main.txt
   [ "$(awk '$4 ~ /\.dll$/ {print $4}' main.txt)" = bin/TizenForge.Loader.dll ]
+  grep -q ' bin/tfdotnet$' main.txt
   ! grep -q ' res/app/libtfroot.so$' main.txt || exit 1
   for file in LICENSE README.txt THIRD-PARTY.txt rust-std.html; do grep -q " res/licenses/$file$" main.txt; done
   unzip -p ${withFiles [ ]}/org.example.test.tpk res/licenses/README.txt | grep -qF 'tag v0.2.0'
@@ -241,6 +242,7 @@ runCommand "tizenforge-native-app-test" {
   grep -q ' bin/tfhost$' tizen3.txt
   grep -q ' res/app/libsample_entry.so$' tizen3.txt
   ! grep -q ' bin/TizenForge.Loader.dll$' tizen3.txt || exit 1
+  ! grep -q ' bin/tfdotnet$' tizen3.txt || exit 1
   ! grep -q ' libtfloader.so$' tizen3.txt || exit 1
   ! grep -q ' res/app/libtfroot.so$' tizen3.txt || exit 1
   unzip -p ${tizen3App}/org.example.test.tpk tizen-manifest.xml > tizen3.xml

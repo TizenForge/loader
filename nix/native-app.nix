@@ -24,6 +24,7 @@
   rootLibraryTizen3 ? rootLibrary,
   rootMetadata,
   nativeHost ? null,
+  dotnetHost ? null,
   glibcCheck ? null,
   capabilities,
   source ? null,
@@ -186,7 +187,10 @@ let
     app:
     app
     // {
-      exec = entryName;
+      # Tizen 3 AUL execs a service-application's exec file directly, so it must be the tfhost
+      # executable; libtfhost.so has entry 0 and crashes. A ui-application is dlopened, so it keeps
+      # libtfhost.so. On Tizen 4+ every app uses the .NET host entry.
+      exec = if tizen3 && app.service then "tfhost" else entryName;
       libraryName = runName app;
     }
   ) (redirected ++ otherApps ++ [ mainApp ]);
@@ -349,7 +353,7 @@ let
       if tizen3 then
         "cp ${nativeHost}/lib/libtfhost.so ${nativeHost}/bin/tfhost pkg/bin/"
       else
-        "cp ${host}/TizenForge.Loader.dll ${loader}/libtfloader.so pkg/bin/"
+        "cp ${host}/TizenForge.Loader.dll ${loader}/libtfloader.so ${dotnetHost}/bin/tfdotnet pkg/bin/"
     }
     add_files ${licenseFolder} res/licenses
     ${lib.optionalString usesRoot ''
@@ -467,6 +471,8 @@ let
 in
 assert lib.assertMsg (tizen3 -> nativeHost != null)
   "nativeApp: the tizen3 profile needs the nativeHost attribute";
+assert lib.assertMsg (!tizen3 -> dotnetHost != null)
+  "nativeApp: the default profile needs the dotnetHost attribute";
 assert lib.assertMsg (
   lib.count (x: x != null) [
     crate

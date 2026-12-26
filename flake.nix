@@ -203,6 +203,23 @@
               install -Dm755 target/${tv.rustTarget}/release/libtfhost.so $out/lib/libtfhost.so
             '';
           };
+          dotnetHost = withDependencies "dotnet-host" {
+            nativeBuildInputs = [
+              rustc-cross
+              rustc-cross.rustPlatform.cargoSetupHook
+            ];
+            buildPhase = ''
+              ${tizen3CargoCross}
+              cargo build --offline --locked --release --target ${tv.rustTarget} -p tizenforge-dotnet-host
+            '';
+            finalBuild = ''
+              ${tizen3CargoCross}
+              cargo build --offline --locked --release --target ${tv.rustTarget} -p tizenforge-dotnet-host
+            '';
+            finalInstall = ''
+              install -Dm755 target/${tv.rustTarget}/release/tfdotnet $out/bin/tfdotnet
+            '';
+          };
           tizen3-test = pkgs.runCommand "tizenforge-tizen3-test"
             {
               nativeBuildInputs = [
@@ -228,11 +245,11 @@
                   exit 1
                 fi
               }
-              for file in ${nativeHost}/lib/libtfhost.so ${nativeHost}/bin/tfhost ${tfrootTizen3}/lib/libtfroot.so; do
+              for file in ${nativeHost}/lib/libtfhost.so ${nativeHost}/bin/tfhost ${dotnetHost}/bin/tfdotnet ${tfrootTizen3}/lib/libtfroot.so; do
                 path "$file"
               done
               readelf -W --dyn-syms ${nativeHost}/lib/libtfhost.so | grep -qE ' main$'
-              tv-glibc-check 2.20 ${nativeHost}/lib/libtfhost.so ${nativeHost}/bin/tfhost ${tfrootTizen3}/lib/libtfroot.so
+              tv-glibc-check 2.20 ${nativeHost}/lib/libtfhost.so ${nativeHost}/bin/tfhost ${dotnetHost}/bin/tfdotnet ${tfrootTizen3}/lib/libtfroot.so
               touch $out
             '';
           # The dependency graph of libtfroot for the third-party license file of each package.
@@ -265,6 +282,7 @@
             inherit
               glibcCheck
               nativeHost
+              dotnetHost
               rootMetadata
               ;
           };
@@ -342,6 +360,7 @@
             libtfroot = tfroot;
             libtfroot-tizen3 = tfrootTizen3;
             native-host = nativeHost;
+            dotnet-host = dotnetHost;
           };
           checks.${system} = {
             inherit

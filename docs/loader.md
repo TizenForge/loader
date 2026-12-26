@@ -4,13 +4,13 @@ The loader follows the rules of `ld.so`. The sections [Libraries](#libraries), [
 
 ## How an app starts
 
-On Tizen 4 and newer, the package contains `bin/TizenForge.Loader.dll`. This is the same host for every app. The manifest sets `exec="TizenForge.Loader.dll"` and gives the library name in the app metadata:
+On Tizen 4 and newer, the package contains `bin/TizenForge.Loader.dll` and the CoreCLR host `bin/tfdotnet`. Every app uses the same host files. The manifest sets `exec="TizenForge.Loader.dll"` and gives the library name in the app metadata:
 
 ```xml
 <metadata key="tizenforge.loader.library" value="libhello.so"/>
 ```
 
-Tizen starts the host with the app ID in `AUL_APPID`. The host reads the manifest, then calls `TizenForge.Loader.Run` with that library name. `Loader.Run` maps `libtfloader.so` from its file and starts it. For a context other than `owner`, the host starts `libtfroot.so` first. The loader then loads `libhello.so` from the package and calls its function `tizenforge_app_main`.
+Tizen starts the host with the app ID in `AUL_APPID`. The host reads the manifest, then calls `TizenForge.Loader.Run` with that library name. `tfdotnet` starts `TizenForge.Loader.dll` with the runtime of the TV in the root service and in the privilege switch. It finds a runtime that has `libcoreclr.so` and `System.Private.CoreLib.dll` under `/usr/share/dotnet/shared/Microsoft.NETCore.App`, `/usr/share/dotnet.tizen/netcoreapp` or `/usr/share/dotnet.tizen`, picks the newest version, and calls the CoreCLR hosting API. It needs no `corerun` or `.NET` program of the TV. `Loader.Run` maps `libtfloader.so` from its file and starts it. For a context other than `owner`, the host starts `libtfroot.so` first. The loader then loads `libhello.so` from the package and calls its function `tizenforge_app_main`.
 
 On Tizen 3, the package contains the native host `bin/libtfhost.so` and the executable `bin/tfhost`. The manifest sets `exec="libtfhost.so"` with `type="capp"` and `api-version="3.0"`. `launchpad-loader` loads `libtfhost.so`, calls its `main` symbol, and passes the app ID in `AUL_APPID`. The host reads the manifest and loads `libhello.so` from `res/app` with `dlopen` of the TV glibc. It then calls `tizenforge_app_main`. Tizen 3 uses no .NET host and no `libtfloader.so`. For a context other than `owner`, the host starts `libtfroot.so` first.
 

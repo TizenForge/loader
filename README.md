@@ -13,6 +13,7 @@ A normal windowed app needs Developer Mode. Reading logs and enabling startup se
 ## What you get
 
 - `TizenForge.Loader.dll`, the .NET host that Tizen 4 and newer start. It reads the library name from the manifest metadata and starts the library.
+- `tfdotnet`, the CoreCLR host in `bin/` that starts `TizenForge.Loader.dll` with the runtime of the TV, for example in the root service and in the privilege switch.
 - `libtfloader.so`, a loader that loads ELF libraries as `ld.so` does on Tizen 4 and newer. It maps the code of a library from its file.
 - The native host `libtfhost.so` and `tfhost` for Tizen 3, which use the TV glibc 2.20 directly.
 - A Rust, C and C++ toolchain for the 32-bit ARM processor of the TV, with glibc 2.24 for Tizen 4 and newer and glibc 2.20 for Tizen 3.
@@ -93,7 +94,7 @@ The package is not signed, and the TV installs only signed packages. `nix run .#
 
 ## How it works
 
-The package contains the .NET host `TizenForge.Loader.dll`, which is the same for every app. Tizen starts the host, and the host starts `libtfloader.so`. The loader then loads your library from the package and calls `tizenforge_app_main`. A package can also contain more apps, request a privilege context, and load more native libraries. [How the loader works](docs/loader.md) describes the steps and the rules that differ from `ld.so`.
+The package contains the .NET host `TizenForge.Loader.dll`, which is the same for every app. Tizen starts the host, and the host starts `libtfloader.so`. The CoreCLR host `bin/tfdotnet` starts the same host with the runtime of the TV. The loader then loads your library from the package and calls `tizenforge_app_main`. A package can also contain more apps, request a privilege context, and load more native libraries. [How the loader works](docs/loader.md) describes the steps and the rules that differ from `ld.so`.
 
 ## More
 

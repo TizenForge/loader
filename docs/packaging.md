@@ -30,6 +30,8 @@ cargo test                 # runs the tests with qemu-arm
 nix run .#default.pack     # packs the library of cargo into a package
 ```
 
+A Tizen 4 and newer package contains `bin/tfdotnet`. This is the CoreCLR host that starts `TizenForge.Loader.dll` with the runtime of the TV. The build compiles `tfdotnet` with glibc 2.20, lazy binding and the `$ORIGIN` run path, so one host runs on Tizen 4 and newer. It needs no `corerun`, `/usr/bin/dotnet` or `/usr/bin/dotnet-inhouse`. The flake package `dotnet-host` holds `tfdotnet`. A Tizen 3 package does not contain `tfdotnet`.
+
 ## Package one workspace member
 
 For a Cargo workspace, point `nativeApp` at the root containing `Cargo.lock` and select
@@ -107,7 +109,7 @@ A package with more than one UI app also gets the hidden UI app `<package>.first
 
 ### Tizen 3 packages
 
-Set `tizen3 = true` for a TV with Tizen 3.0. The package then has glibc 2.20, the native host `bin/libtfhost.so` and the native executable `bin/tfhost` in place of `TizenForge.Loader.dll` and `libtfloader.so`. The manifest has `type="capp"`, `api-version="3.0"`, `<profile name="tv"/>` and `exec="libtfhost.so"`. For a context other than `owner`, the package contains `res/app/libtfroot.so` built for glibc 2.20. The host and the libraries of the package use lazy binding, have no `BIND_NOW` flag and have `DT_RUNPATH=$ORIGIN`. The build checks these properties with `readelf` and checks the glibc symbols with `tv-glibc-check 2.20`. It refuses a prebuilt library that binds now or lacks the run path.
+Set `tizen3 = true` for a TV with Tizen 3.0. The package then has glibc 2.20, the native host `bin/libtfhost.so` and the native executable `bin/tfhost` in place of `TizenForge.Loader.dll`, `libtfloader.so` and `bin/tfdotnet`. The manifest has `type="capp"`, `api-version="3.0"`, `<profile name="tv"/>` and `exec="libtfhost.so"`. For a context other than `owner`, the package contains `res/app/libtfroot.so` built for glibc 2.20. The host and the libraries of the package use lazy binding, have no `BIND_NOW` flag and have `DT_RUNPATH=$ORIGIN`. The build checks these properties with `readelf` and checks the glibc symbols with `tv-glibc-check 2.20`. It refuses a prebuilt library that binds now or lacks the run path.
 
 ```nix
 loader.lib.nativeApp {
@@ -119,7 +121,7 @@ loader.lib.nativeApp {
 }
 ```
 
-The flake packages `libtfroot-tizen3` and `native-host` hold the separate Tizen 3 root library and host. The check `tizen3-test` verifies them. The `dev` command of a Tizen 3 package uses the glibc 2.20 toolchain.
+The flake packages `libtfroot-tizen3`, `native-host` and `dotnet-host` hold the separate Tizen 3 root library, the Tizen 3 host and the CoreCLR host. The check `tizen3-test` verifies them. The `dev` command of a Tizen 3 package uses the glibc 2.20 toolchain.
 
 ### Licenses
 

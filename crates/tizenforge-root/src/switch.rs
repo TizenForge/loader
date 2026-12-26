@@ -90,9 +90,14 @@ struct CapData {
     inheritable: u32,
 }
 
+struct PreparedCommand {
+    executable: CString,
+    _arguments: Vec<CString>,
+    argv: Vec<*const c_char>,
+}
+
 struct Prepared<'a> {
-    executable: *const c_char,
-    argv: *const *const c_char,
+    commands: &'a [PreparedCommand],
     env: *const *const c_char,
     smack: &'a [u8],
     uid: u32,
@@ -166,6 +171,23 @@ fn path_cstring(path: &Path, name: &str) -> Result<CString, String> {
     CString::new(path.as_os_str().as_bytes()).map_err(|_| format!("{name} contains NUL"))
 }
 
+fn prepare_commands(commands: &[(PathBuf, Vec<String>)]) -> Result<Vec<PreparedCommand>, String> {
+    let mut prepared = Vec::with_capacity(commands.len());
+    for (executable, arguments) in commands {
+        let executable = CString::new(executable.as_os_str().as_bytes()).map_err(|_| "the executable path contains NUL".to_string())?;
+        let argument_strings = arguments
+            .iter()
+            .map(|argument| CString::new(argument.as_str()).map_err(|_| "the launcher argument contains NUL".to_string()))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut argv: Vec<*const c_char> = Vec::with_capacity(argument_strings.len() + 2);
+        argv.push(executable.as_ptr());
+        argv.extend(argument_strings.iter().map(|argument| argument.as_ptr()));
+        argv.push(std::ptr::null());
+        prepared.push(PreparedCommand { executable, _arguments: argument_strings, argv });
+    }
+    Ok(prepared)
+}
+
 /// Tells whether the kernel has `PR_CAP_AMBIENT`, which Linux added in version 4.3.
 pub fn ambient_supported() -> bool {
     // SAFETY: prctl with PR_CAP_AMBIENT and PR_CAP_AMBIENT_IS_SET reads the ambient set of capability 0.
@@ -186,20 +208,14 @@ pub fn run(spec_path: &str) -> Result<(), String> {
         return Err("the switch specification names a different host".to_string());
     }
 
-    let (executable, arguments) = host.command();
-    let executable_bytes = executable.as_os_str().as_bytes().to_vec();
+    let commands = prepare_commands(&host.commands())?;
+    if commands.is_empty() {
+        return Err("the host has no executable".to_string());
+    }
+    let executable_bytes = commands[0].executable.as_bytes().to_vec();
     let non_exec =
         context.uid != 0 && !ambient_supported && (context.cap_permitted != 0 || context.cap_effective != 0 || context.cap_ambient != 0);
     let app = if non_exec { Some(AppStrings::new(&spec, &executable_bytes)?) } else { None };
-    let executable = CString::new(executable_bytes.clone()).map_err(|_| "the executable path contains NUL".to_string())?;
-    let executable_name = CString::new(executable_bytes).map_err(|_| "the executable path contains NUL".to_string())?;
-    let argument_strings = arguments
-        .into_iter()
-        .map(|argument| CString::new(argument).map_err(|_| "the launcher argument contains NUL".to_string()))
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut argv: Vec<*const c_char> = vec![executable_name.as_ptr()];
-    argv.extend(argument_strings.iter().map(|argument| argument.as_ptr()));
-    argv.push(std::ptr::null());
 
     let mnt_path = CString::new("/proc/1/ns/mnt").map_err(|_| "the mount path contains NUL".to_string())?;
     let mnt_fd = open_high(&mnt_path, libc::O_RDONLY | libc::O_CLOEXEC, 0)?;
@@ -233,8 +249,7 @@ pub fn run(spec_path: &str) -> Result<(), String> {
     envp.push(std::ptr::null());
 
     let prepared = Prepared {
-        executable: executable.as_ptr(),
-        argv: argv.as_ptr(),
+        commands: &commands,
         env: envp.as_ptr(),
         smack: context.smack.as_bytes(),
         uid: context.uid,
@@ -740,10 +755,18 @@ unsafe fn child(prepared: &Prepared<'_>, expected: &Identity, app: Option<&AppSt
             unsafe { libc::pause() };
         }
     }
-    // SAFETY: the prepared executable path, argument vector and environment are valid arrays.
-    unsafe { libc::syscall(libc::SYS_execve, prepared.executable as usize, prepared.argv as usize, prepared.env as usize) };
-    // SAFETY: fail never returns.
-    unsafe { fail(pipe_w, STAGE_EXEC) }
+    let mut last_errno = libc::ENOEXEC as u32;
+    for command in prepared.commands {
+        // SAFETY: the prepared executable path, argument vector and environment are valid arrays.
+        unsafe {
+            libc::syscall(libc::SYS_execve, command.executable.as_ptr() as usize, command.argv.as_ptr() as usize, prepared.env as usize);
+        }
+        // An execve that fails changes no credential, so the child can try the next host.
+        // SAFETY: errno location is valid for this thread.
+        last_errno = unsafe { *libc::__errno_location() } as u32;
+    }
+    // SAFETY: fail_code never returns.
+    unsafe { fail_code(pipe_w, STAGE_EXEC, last_errno) }
 }
 
 fn parse_hex(text: &str) -> Option<u64> {

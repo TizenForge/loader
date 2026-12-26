@@ -1,5 +1,10 @@
 [workspace]
-members = ["crates/tizenforge-root", "crates/tizenforge-host", "crates/tizenforge-host-entry"]
+members = [
+    "crates/tizenforge-root",
+    "crates/tizenforge-host",
+    "crates/tizenforge-host-entry",
+    "crates/tizenforge-dotnet-host",
+]
 exclude = ["crates/tizenforge-loader"]
 resolver = "3"
 

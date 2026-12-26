@@ -5,17 +5,32 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 const HOST_DLL: &str = "bin/TizenForge.Loader.dll";
+/// The package host that loads the .NET runtime of the TV directly.
+const PACKAGE_HOST: &str = "bin/tfdotnet";
+/// The host file in the read-only view of the root supervisor.
+const VIEW_HOST: &str = "tfdotnet";
+/// The view folder next to the root service socket.
+const VIEW_NAME: &str = "tizenforge-root-view";
 const DOTNET: &str = "/usr/bin/dotnet";
 /// The runtime host has the Smack floor label, so every requested label can start it and keep its label.
 const CORERUN: &str = "/usr/share/dotnet.tizen/netcoreapp/corerun";
 /// The inhouse host has no file capabilities and the Smack label `System`.
 const DOTNET_INHOUSE: &str = "/usr/bin/dotnet-inhouse";
 const DYNAMIC_LOADERS: [&str; 2] = ["/lib/ld-linux.so.3", "/lib/ld-linux-armhf.so.3"];
-const RUNTIME_BASES: [&str; 2] = ["/usr/share/dotnet/shared/Microsoft.NETCore.App", "/usr/share/dotnet.tizen/netcoreapp"];
+const RUNTIME_BASES: [&str; 3] =
+    ["/usr/share/dotnet/shared/Microsoft.NETCore.App", "/usr/share/dotnet.tizen/netcoreapp", "/usr/share/dotnet.tizen"];
 
-/// The executable that starts the .NET host.
+/// One way to start the .NET host.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum HostExecutable {
+    /// The package host in the read-only view of the root supervisor.
+    View(PathBuf),
+    /// The view host through the dynamic loader when the kernel refuses direct exec.
+    ViewLoader { loader: PathBuf, host: PathBuf },
+    /// The package host in the app package.
+    Package(PathBuf),
+    /// The package host through the dynamic loader when the kernel refuses direct exec.
+    PackageLoader { loader: PathBuf, host: PathBuf },
     /// The runtime host that keeps the process Smack label.
     RuntimeHost(PathBuf),
     /// The host without file capabilities.
@@ -29,28 +44,59 @@ enum HostExecutable {
 /// The .NET host and the newest .NET runtime of the TV.
 pub struct DotnetHost {
     dll: PathBuf,
-    runtime: PathBuf,
-    executable: HostExecutable,
+    runtime: Option<PathBuf>,
+    executables: Vec<HostExecutable>,
 }
 
 impl DotnetHost {
-    /// Finds `bin/TizenForge.Loader.dll` in `package_root` and the newest .NET runtime of the TV.
+    /// Finds `bin/TizenForge.Loader.dll` in `package_root` and the .NET hosts of the TV.
+    ///
+    /// The order is the read-only view host, the package host, corerun, dotnet-inhouse and the regular host. The child
+    /// of the switch tries the next host when an execve fails.
     pub fn open(package_root: &Path) -> Result<DotnetHost, String> {
         let dll = package_root.join(HOST_DLL);
         if !dll.is_file() {
             return Err(format!("cannot find the .NET host in {}", dll.display()));
         }
-        let runtime = find_runtime().ok_or_else(|| "cannot find the .NET runtime".to_string())?;
-        let executable = if is_executable(Path::new(CORERUN)) {
-            HostExecutable::RuntimeHost(PathBuf::from(CORERUN))
-        } else if is_executable(Path::new(DOTNET_INHOUSE)) {
-            HostExecutable::Inhouse(PathBuf::from(DOTNET_INHOUSE))
-        } else if let Some(loader) = DYNAMIC_LOADERS.iter().map(PathBuf::from).find(|path| is_executable(path)) {
-            HostExecutable::Loader { loader, dotnet: PathBuf::from(DOTNET) }
-        } else {
-            HostExecutable::Direct(PathBuf::from(DOTNET))
-        };
-        Ok(DotnetHost { dll, runtime, executable })
+        let runtime = find_runtime();
+        let dynamic_loader = DYNAMIC_LOADERS.iter().map(PathBuf::from).find(|path| is_executable(path));
+        let mut executables = Vec::new();
+        let view_host = view_dir().join(VIEW_HOST);
+        if is_executable(&view_host) {
+            executables.push(HostExecutable::View(view_host.clone()));
+            if let Some(loader) = dynamic_loader.clone() {
+                executables.push(HostExecutable::ViewLoader { loader, host: view_host.clone() });
+            }
+        }
+        let package_host = package_root.join(PACKAGE_HOST);
+        if is_executable(&package_host) {
+            executables.push(HostExecutable::Package(package_host.clone()));
+            if let Some(loader) = dynamic_loader.clone() {
+                executables.push(HostExecutable::PackageLoader { loader, host: package_host.clone() });
+            }
+        }
+        if is_executable(Path::new(CORERUN)) {
+            executables.push(HostExecutable::RuntimeHost(PathBuf::from(CORERUN)));
+        }
+        if runtime.is_some() {
+            if is_executable(Path::new(DOTNET_INHOUSE)) {
+                executables.push(HostExecutable::Inhouse(PathBuf::from(DOTNET_INHOUSE)));
+            }
+            if let Some(loader) = dynamic_loader {
+                executables.push(HostExecutable::Loader { loader, dotnet: PathBuf::from(DOTNET) });
+            }
+            if is_executable(Path::new(DOTNET)) {
+                executables.push(HostExecutable::Direct(PathBuf::from(DOTNET)));
+            }
+        }
+        if executables.is_empty() {
+            return Err(format!(
+                "cannot find the .NET host tfdotnet in {} or {}, or another .NET host",
+                view_host.display(),
+                package_host.display()
+            ));
+        }
+        Ok(DotnetHost { dll, runtime, executables })
     }
 
     /// The .NET host file of the package.
@@ -58,34 +104,52 @@ impl DotnetHost {
         &self.dll
     }
 
-    /// The executable and arguments that start the .NET host.
-    ///
-    /// The runtime host takes the .NET host as its only argument. The other hosts take an explicit
-    /// runtime path with `--clr-path`.
+    /// The executable and arguments of the first host.
+    #[allow(dead_code)]
     pub fn command(&self) -> (PathBuf, Vec<String>) {
+        self.commands().into_iter().next().unwrap_or_else(|| (self.dll.clone(), Vec::new()))
+    }
+
+    /// All executables and arguments that can start the .NET host, best first.
+    pub fn commands(&self) -> Vec<(PathBuf, Vec<String>)> {
         let dll = self.dll.to_string_lossy().into_owned();
-        match &self.executable {
-            HostExecutable::RuntimeHost(path) => (path.clone(), vec![dll]),
-            HostExecutable::Inhouse(path) => (path.clone(), self.dotnet_arguments()),
-            HostExecutable::Loader { loader, dotnet } => {
-                let mut arguments = vec![dotnet.to_string_lossy().into_owned()];
-                arguments.extend(self.dotnet_arguments());
-                (loader.clone(), arguments)
-            }
-            HostExecutable::Direct(path) => (path.clone(), self.dotnet_arguments()),
-        }
+        self.executables
+            .iter()
+            .map(|executable| match executable {
+                HostExecutable::View(path) => (path.clone(), vec![dll.clone()]),
+                HostExecutable::ViewLoader { loader, host } | HostExecutable::PackageLoader { loader, host } => {
+                    (loader.clone(), vec![host.to_string_lossy().into_owned(), dll.clone()])
+                }
+                HostExecutable::Package(path) => (path.clone(), vec![dll.clone()]),
+                HostExecutable::RuntimeHost(path) => (path.clone(), vec![dll.clone()]),
+                HostExecutable::Inhouse(path) => (path.clone(), self.dotnet_arguments()),
+                HostExecutable::Loader { loader, dotnet } => {
+                    let mut arguments = vec![dotnet.to_string_lossy().into_owned()];
+                    arguments.extend(self.dotnet_arguments());
+                    (loader.clone(), arguments)
+                }
+                HostExecutable::Direct(path) => (path.clone(), self.dotnet_arguments()),
+            })
+            .collect()
     }
 
     fn dotnet_arguments(&self) -> Vec<String> {
-        vec!["--clr-path".to_string(), self.runtime.to_string_lossy().into_owned(), self.dll.to_string_lossy().into_owned()]
+        let runtime = self.runtime.as_ref().map(|path| path.to_string_lossy().into_owned()).unwrap_or_default();
+        vec!["--clr-path".to_string(), runtime, self.dll.to_string_lossy().into_owned()]
     }
 
     /// Builds a foreground command for the root service that starts `libtfroot.so` in switch mode.
     ///
-    /// It prints the confirmation of the switch on standard output and returns the exit code of the switch.
+    /// It tries the hosts in order when the shell cannot start a host. It prints the confirmation of the switch on
+    /// standard output and returns the exit code of the switch.
     pub fn switch_command(&self, package_root: &Path, data_dir: &Path, spec_path: &Path) -> String {
-        crate::app_host::build_switch_command(&self.command(), package_root, data_dir, spec_path)
+        crate::app_host::build_switch_commands(&self.commands(), package_root, data_dir, spec_path)
     }
+}
+
+/// The read-only view folder that the root supervisor creates next to the root socket.
+pub fn view_dir() -> PathBuf {
+    crate::service::socket_path().parent().unwrap_or_else(|| Path::new("/run")).join(VIEW_NAME)
 }
 
 fn is_executable(path: &Path) -> bool {
@@ -144,9 +208,32 @@ mod tests {
     fn host(executable: HostExecutable) -> DotnetHost {
         DotnetHost {
             dll: PathBuf::from("/opt/usr/apps/org.example.sshd/bin/TizenForge.Loader.dll"),
-            runtime: PathBuf::from("/usr/share/dotnet/shared/Microsoft.NETCore.App/6.0.9"),
-            executable,
+            runtime: Some(PathBuf::from("/usr/share/dotnet/shared/Microsoft.NETCore.App/6.0.9")),
+            executables: vec![executable],
         }
+    }
+
+    fn view_host() -> DotnetHost {
+        host(HostExecutable::View(PathBuf::from("/run/tizenforge-root-view/tfdotnet")))
+    }
+
+    fn view_loader_host() -> DotnetHost {
+        host(HostExecutable::ViewLoader {
+            loader: PathBuf::from("/lib/ld-linux.so.3"),
+            host: PathBuf::from("/run/tizenforge-root-view/tfdotnet"),
+        })
+    }
+
+    #[test]
+    fn the_view_host_tries_the_dynamic_loader_after_direct_exec() {
+        let loader = view_loader_host();
+        let (executable, arguments) = loader.command();
+        assert_eq!(executable, PathBuf::from("/lib/ld-linux.so.3"));
+        assert_eq!(arguments, ["/run/tizenforge-root-view/tfdotnet", "/opt/usr/apps/org.example.sshd/bin/TizenForge.Loader.dll",]);
+        let command = loader.switch_command(Path::new("/opt/usr/apps/org.example.sshd"), Path::new("/data"), Path::new("/data/a.spec"));
+        assert!(command.starts_with(
+            "env XDG_RUNTIME_DIR=/run LD_LIBRARY_PATH=/usr/lib /lib/ld-linux.so.3 /run/tizenforge-root-view/tfdotnet /opt/usr/apps/org.example.sshd/bin/TizenForge.Loader.dll"
+        ));
     }
 
     fn loader_host() -> DotnetHost {
@@ -154,18 +241,45 @@ mod tests {
     }
 
     #[test]
-    fn the_switch_command_starts_libtfroot_with_explicit_paths() {
-        let command = loader_host().switch_command(
+    fn the_switch_command_starts_libtfroot_from_the_view_host() {
+        let command = view_host().switch_command(
             Path::new("/opt/usr/apps/org.example.sshd"),
             Path::new("/home/owner/apps_rw/org.example.sshd/data"),
             Path::new("/home/owner/apps_rw/org.example.sshd/data/.tizenforge-switch-a.spec"),
         );
         assert_eq!(
             command,
-            "env XDG_RUNTIME_DIR=/run LD_LIBRARY_PATH=/usr/lib /lib/ld-linux.so.3 /usr/bin/dotnet --clr-path /usr/share/dotnet/shared/Microsoft.NETCore.App/6.0.9 /opt/usr/apps/org.example.sshd/bin/TizenForge.Loader.dll --library libtfroot.so --base-dir /opt/usr/apps/org.example.sshd --data-dir /home/owner/apps_rw/org.example.sshd/data -- --tizenforge-switch /home/owner/apps_rw/org.example.sshd/data/.tizenforge-switch-a.spec"
+            "env XDG_RUNTIME_DIR=/run LD_LIBRARY_PATH=/usr/lib /run/tizenforge-root-view/tfdotnet /opt/usr/apps/org.example.sshd/bin/TizenForge.Loader.dll --library libtfroot.so --base-dir /opt/usr/apps/org.example.sshd --data-dir /home/owner/apps_rw/org.example.sshd/data -- --tizenforge-switch /home/owner/apps_rw/org.example.sshd/data/.tizenforge-switch-a.spec"
         );
         assert!(!command.ends_with('&'));
         assert!(!command.contains(">/dev/null"));
+    }
+
+    #[test]
+    fn the_switch_command_falls_back_to_the_next_host() {
+        let multi = DotnetHost {
+            dll: PathBuf::from("/opt/usr/apps/org.example.sshd/bin/TizenForge.Loader.dll"),
+            runtime: Some(PathBuf::from("/usr/share/dotnet/shared/Microsoft.NETCore.App/6.0.9")),
+            executables: vec![
+                HostExecutable::View(PathBuf::from("/run/tizenforge-root-view/tfdotnet")),
+                HostExecutable::RuntimeHost(PathBuf::from(CORERUN)),
+            ],
+        };
+        let command = multi.switch_command(Path::new("/opt/usr/apps/org.example.sshd"), Path::new("/data"), Path::new("/data/a.spec"));
+        assert!(command.contains("/run/tizenforge-root-view/tfdotnet"));
+        assert!(command.contains(CORERUN));
+        assert!(command.contains("if [ \"$rc\" = 126 ] || [ \"$rc\" = 127 ]; then "));
+        assert!(command.contains("rc=$?;"));
+        assert!(command.ends_with("fi; exit \"$rc\""));
+        assert_eq!(command.matches("fi; exit \"$rc\"").count(), 1);
+    }
+
+    #[test]
+    fn the_command_uses_the_host_and_the_package_dll() {
+        let host = self::host(HostExecutable::Package(PathBuf::from("/opt/usr/apps/org.example.sshd/bin/tfdotnet")));
+        let (executable, arguments) = host.command();
+        assert_eq!(executable, PathBuf::from("/opt/usr/apps/org.example.sshd/bin/tfdotnet"));
+        assert_eq!(arguments, ["/opt/usr/apps/org.example.sshd/bin/TizenForge.Loader.dll"]);
     }
 
     #[test]

@@ -1,0 +1,20 @@
+[package]
+name = "tizenforge-dotnet-host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "tizenforge_dotnet_host"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tfdotnet"
+path = "src/main.rs"
+
+[dependencies]
+
+[lints]
+workspace = true
